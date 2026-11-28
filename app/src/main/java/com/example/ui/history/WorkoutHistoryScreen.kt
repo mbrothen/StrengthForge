@@ -86,6 +86,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.analytics.AnatomyMuscle
+import com.example.data.analytics.MuscleAnatomyHelper
 import com.example.data.analytics.PerformedExercisePr
 import com.example.data.analytics.WeightUnit
 import com.example.data.analytics.WeightUnitHelper
@@ -939,7 +941,8 @@ fun ExpandableWorkoutHistoryCard(
                         workoutId = workout.id,
                         logs = workoutLogs,
                         exercisesCatalog = exercisesCatalog,
-                        weightUnit = weightUnit
+                        weightUnit = weightUnit,
+                        workoutName = workout.name
                     )
                 }
             }
@@ -1398,6 +1401,36 @@ fun AddEditExerciseDialog(
     }
     var isPrimary by remember { mutableStateOf(initialExercise?.isPrimary ?: false) }
     var notes by remember { mutableStateOf(initialExercise?.notes ?: "") }
+    var customMusclesExpanded by remember { mutableStateOf(false) }
+    var hasManualMuscleOverride by remember(initialExercise) {
+        mutableStateOf(
+            initialExercise?.primaryMuscles?.isNotEmpty() == true ||
+                initialExercise?.secondaryMuscles?.isNotEmpty() == true
+        )
+    }
+    var customPrimaryMuscles by remember(initialExercise) {
+        mutableStateOf(
+            initialExercise?.primaryMuscles?.mapNotNull { AnatomyMuscle.fromId(it) }?.toSet().orEmpty()
+        )
+    }
+    var customSecondaryMuscles by remember(initialExercise) {
+        mutableStateOf(
+            initialExercise?.secondaryMuscles?.mapNotNull { AnatomyMuscle.fromId(it) }?.toSet().orEmpty()
+        )
+    }
+    val autoMuscleMapping = remember(name, category) {
+        MuscleAnatomyHelper.inferFromNameAndCategory(name, category)
+    }
+    val effectivePrimaryMuscles = if (hasManualMuscleOverride && customPrimaryMuscles.isNotEmpty()) {
+        customPrimaryMuscles
+    } else {
+        autoMuscleMapping.primary
+    }
+    val effectiveSecondaryMuscles = if (hasManualMuscleOverride && (customPrimaryMuscles.isNotEmpty() || customSecondaryMuscles.isNotEmpty())) {
+        customSecondaryMuscles - effectivePrimaryMuscles
+    } else {
+        autoMuscleMapping.secondary - effectivePrimaryMuscles
+    }
 
     val categories = listOf("Chest", "Back", "Legs", "Shoulders", "Arms", "Core")
 
@@ -1495,6 +1528,123 @@ fun AddEditExerciseDialog(
                                 labelColor = TextSecondary
                             )
                         )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (hasManualMuscleOverride) "Muscles Highlighted (Custom)" else "Muscles Highlighted (Auto)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ElectricTeal,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (hasManualMuscleOverride) {
+                            Text(
+                                text = "Reset Auto",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        hasManualMuscleOverride = false
+                                        customPrimaryMuscles = emptySet()
+                                        customSecondaryMuscles = emptySet()
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        Text(
+                            text = if (customMusclesExpanded) "Done" else "Customize",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberGold,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { customMusclesExpanded = !customMusclesExpanded }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .testTag("customize_exercise_muscles_button")
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = buildString {
+                        append("Primary: ")
+                        append(effectivePrimaryMuscles.joinToString(", ") { it.label }.ifBlank { "Auto" })
+                        if (effectiveSecondaryMuscles.isNotEmpty()) {
+                            append(" · Secondary: ")
+                            append(effectiveSecondaryMuscles.joinToString(", ") { it.label })
+                        }
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+
+                if (customMusclesExpanded) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Tap a muscle to cycle: Off → Primary (Gold) → Secondary (Cyan)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF94A3B8),
+                        fontSize = 10.sp
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AnatomyMuscle.entries.forEach { muscle ->
+                            val isPrim = muscle in effectivePrimaryMuscles
+                            val isSec = muscle in effectiveSecondaryMuscles
+                            FilterChip(
+                                selected = isPrim || isSec,
+                                onClick = {
+                                    if (!hasManualMuscleOverride) {
+                                        customPrimaryMuscles = effectivePrimaryMuscles
+                                        customSecondaryMuscles = effectiveSecondaryMuscles
+                                        hasManualMuscleOverride = true
+                                    }
+                                    when {
+                                        muscle in customPrimaryMuscles -> {
+                                            customPrimaryMuscles = customPrimaryMuscles - muscle
+                                            customSecondaryMuscles = customSecondaryMuscles + muscle
+                                        }
+                                        muscle in customSecondaryMuscles -> {
+                                            customSecondaryMuscles = customSecondaryMuscles - muscle
+                                        }
+                                        else -> {
+                                            customPrimaryMuscles = customPrimaryMuscles + muscle
+                                        }
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = when {
+                                            isPrim -> "${muscle.label} ★"
+                                            isSec -> "${muscle.label} · 2°"
+                                            else -> muscle.label
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 10.sp
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = if (isPrim) AmberGold else CyanAccent,
+                                    selectedLabelColor = Color.Black,
+                                    containerColor = Color(0xFF1E293B),
+                                    labelColor = TextSecondary
+                                )
+                            )
+                        }
                     }
                 }
 
@@ -1715,6 +1865,8 @@ fun AddEditExerciseDialog(
                             currentBestDurationSeconds = initialExercise?.currentBestDurationSeconds ?: defDuration,
                             bestReps = initialExercise?.bestReps ?: 0,
                             isPrimary = isPrimary,
+                            primaryMuscles = if (hasManualMuscleOverride) customPrimaryMuscles.map { it.id } else emptyList(),
+                            secondaryMuscles = if (hasManualMuscleOverride) customSecondaryMuscles.map { it.id } else emptyList(),
                             notes = notes
                         )
                         onSave(updated)

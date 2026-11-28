@@ -36,6 +36,9 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.EventAvailable
@@ -43,6 +46,7 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Scale
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -87,6 +91,7 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import com.example.R
 import com.example.data.analytics.WeightUnit
+import com.example.data.local.LocalSyncStatus
 import com.example.data.model.UserProfile
 import com.example.data.schedule.Weekday
 import com.example.notifications.RestTimerNotificationHelper
@@ -160,6 +165,8 @@ fun AccountAndPrivacyDialog(
     workoutReminderHour: Int = 18,
     workoutReminderMinute: Int = 0,
     nextReminderPlan: WorkoutReminderPlan? = null,
+    syncStatus: LocalSyncStatus = LocalSyncStatus(),
+    onSyncNow: () -> Unit = {},
     onWeightUnitChange: (WeightUnit) -> Unit = {},
     onDefaultRestChange: (Int) -> Unit = {},
     onRestNotificationsChange: (Boolean) -> Unit = {},
@@ -314,6 +321,106 @@ fun AccountAndPrivacyDialog(
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
+                    }
+                }
+            }
+
+            // Local Room Cache & Cloud Sync Card
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF0B0F17),
+                border = BorderStroke(
+                    1.dp,
+                    when {
+                        !syncStatus.isOnline -> AmberGold.copy(alpha = 0.55f)
+                        syncStatus.pendingCount > 0 -> CyanAccent.copy(alpha = 0.55f)
+                        else -> SurfaceCardBorder
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_offline_sync_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val icon = when {
+                            syncStatus.isSyncing -> Icons.Default.CloudSync
+                            !syncStatus.isOnline -> Icons.Default.CloudOff
+                            else -> Icons.Default.CloudDone
+                        }
+                        val tint = when {
+                            syncStatus.isSyncing -> CyanAccent
+                            !syncStatus.isOnline -> AmberGold
+                            syncStatus.pendingCount > 0 -> CyanAccent
+                            else -> GainGreen
+                        }
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = "Offline Cache Sync Status",
+                            tint = tint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = when {
+                                    syncStatus.isSyncing -> "Syncing Offline Queue..."
+                                    !syncStatus.isOnline -> "Offline Mode (Local Cache Active)"
+                                    syncStatus.pendingCount > 0 -> "${syncStatus.pendingCount} Change(s) Ready to Sync"
+                                    else -> "Local Cache & Cloud Synced"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = when {
+                                    !syncStatus.isOnline && syncStatus.pendingCount > 0 ->
+                                        "${syncStatus.pendingCount} local update(s) queued — will auto-sync when online."
+                                    !syncStatus.isOnline ->
+                                        "Workouts & progress save locally via Room until back online."
+                                    syncStatus.lastError != null ->
+                                        "Retry pending: ${syncStatus.lastError}"
+                                    else ->
+                                        "Room local cache enabled for instant offline workout logging."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                    }
+
+                    if (syncStatus.isOnline && (syncStatus.pendingCount > 0 || syncStatus.isSyncing)) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        TextButton(
+                            onClick = onSyncNow,
+                            enabled = !syncStatus.isSyncing,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("settings_sync_now_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Sync,
+                                contentDescription = null,
+                                tint = CyanAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (syncStatus.isSyncing) "Syncing" else "Sync",
+                                color = CyanAccent,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }

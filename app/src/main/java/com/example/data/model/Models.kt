@@ -156,6 +156,8 @@ data class ExerciseRecord(
     val currentBestDurationSeconds: Int = 60,
     val bestReps: Int = 0,
     val isPrimary: Boolean = false,
+    val primaryMuscles: List<String> = emptyList(),
+    val secondaryMuscles: List<String> = emptyList(),
     val notes: String = "",
     @ServerTimestamp val lastLoggedDate: Timestamp? = null
 ) {

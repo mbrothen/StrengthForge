@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.analytics.MuscleAnatomyHelper
 import com.example.data.analytics.WeightUnit
 import com.example.data.analytics.WeightUnitHelper
 import com.example.data.model.ExerciseRecord
@@ -194,10 +195,19 @@ fun WorkoutBreakdownSection(
     logs: List<WorkoutExerciseLog>,
     exercisesCatalog: List<ExerciseRecord> = emptyList(),
     weightUnit: WeightUnit = WeightUnit.LBS,
+    workoutName: String = "",
+    showMuscleMap: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val breakdowns = remember(logs, exercisesCatalog, weightUnit) {
         logs.map { WorkoutBreakdownFormatter.buildExerciseBreakdown(it, exercisesCatalog, weightUnit) }
+    }
+    val muscleProfile = remember(logs, exercisesCatalog, workoutName) {
+        MuscleAnatomyHelper.computeWorkoutMuscleProfile(
+            logs = logs,
+            catalog = exercisesCatalog,
+            fallbackWorkoutName = workoutName
+        )
     }
     var expandAllSets by remember(workoutId) { mutableStateOf(false) }
     var expandedExerciseKeys by remember(workoutId) { mutableStateOf(emptySet<String>()) }
@@ -208,6 +218,14 @@ fun WorkoutBreakdownSection(
             .animateContentSize()
             .testTag("workout_breakdown_section_$workoutId")
     ) {
+        if (showMuscleMap && !muscleProfile.isEmpty) {
+            HumanMuscleMapCard(
+                workoutId = workoutId,
+                muscleProfile = muscleProfile
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
         if (breakdowns.isEmpty()) {
             Box(
                 modifier = Modifier

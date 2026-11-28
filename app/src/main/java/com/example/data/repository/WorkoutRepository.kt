@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.data.analytics.WeightUnit
 import com.example.data.analytics.WorkoutAnalyticsHelper
+import com.example.data.local.LocalSyncStatus
 import com.example.data.model.BodyweightEntry
 import com.example.data.model.DailyNutrition
 import com.example.data.model.ExerciseRecord
@@ -26,6 +27,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -128,9 +130,24 @@ interface WorkoutDataRepository {
         weightUnit: WeightUnit
     )
     suspend fun deleteAllUserData(userId: String)
+    fun observeSyncStatus(userId: String): Flow<LocalSyncStatus> = flowOf(LocalSyncStatus())
+    suspend fun syncPendingChangesNow(userId: String) {}
 }
 
-class WorkoutRepository(private val db: FirebaseFirestore) : WorkoutDataRepository {
+interface RemoteWorkoutSyncTarget : WorkoutDataRepository {
+    suspend fun saveWorkoutWithId(
+        userId: String,
+        workoutId: String?,
+        workoutName: String,
+        durationMinutes: Int,
+        notes: String,
+        exerciseEntries: List<LoggedExerciseData>,
+        customDate: Date? = null,
+        restSeconds: Int = 90
+    ): String
+}
+
+class WorkoutRepository(private val db: FirebaseFirestore) : RemoteWorkoutSyncTarget {
 
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
@@ -357,6 +374,8 @@ class WorkoutRepository(private val db: FirebaseFirestore) : WorkoutDataReposito
             "currentBestDurationSeconds" to exercise.currentBestDurationSeconds.coerceAtLeast(0),
             "bestReps" to exercise.bestReps.coerceAtLeast(0),
             "isPrimary" to exercise.isPrimary,
+            "primaryMuscles" to exercise.primaryMuscles,
+            "secondaryMuscles" to exercise.secondaryMuscles,
             "notes" to exercise.notes,
             "lastLoggedDate" to (exercise.lastLoggedDate ?: FieldValue.serverTimestamp())
         )
@@ -762,6 +781,26 @@ class WorkoutRepository(private val db: FirebaseFirestore) : WorkoutDataReposito
         exerciseEntries: List<LoggedExerciseData>,
         customDate: Date?,
         restSeconds: Int
+    ): String = saveWorkoutWithId(
+        userId = userId,
+        workoutId = null,
+        workoutName = workoutName,
+        durationMinutes = durationMinutes,
+        notes = notes,
+        exerciseEntries = exerciseEntries,
+        customDate = customDate,
+        restSeconds = restSeconds
+    )
+
+    override suspend fun saveWorkoutWithId(
+        userId: String,
+        workoutId: String?,
+        workoutName: String,
+        durationMinutes: Int,
+        notes: String,
+        exerciseEntries: List<LoggedExerciseData>,
+        customDate: Date?,
+        restSeconds: Int
     ): String {
         val totalVolume = exerciseEntries.sumOf { it.totalVolume }
         val dateSdf = SimpleDateFormat("MMM d, yyyy", Locale.US)
@@ -769,7 +808,18 @@ class WorkoutRepository(private val db: FirebaseFirestore) : WorkoutDataReposito
         val dateString = dateSdf.format(targetDate)
         val timestamp = Timestamp(targetDate)
 
-        val workoutDoc = db.collection("users").document(userId).collection("workouts").document()
+        val workoutsColl = db.collection("users").document(userId).collection("workouts")
+        val workoutDoc = if (workoutId.isNullOrBlank()) {
+            workoutsColl.document()
+        } else {
+            workoutsColl.document(workoutId)
+        }
+        val alreadyExists = if (!workoutId.isNullOrBlank()) {
+            runCatching { workoutDoc.get().await().exists() }.getOrDefault(false)
+        } else {
+            false
+        }
+
         val workoutData = mapOf(
             "userId" to userId,
             "name" to workoutName,
@@ -784,13 +834,18 @@ class WorkoutRepository(private val db: FirebaseFirestore) : WorkoutDataReposito
         )
         workoutDoc.set(workoutData).await()
 
-        // Save each exercise log
+        // Save each exercise log with deterministic id when workoutId is client-generated
+        val logsColl = db.collection("users").document(userId).collection("logs")
         val affectedExerciseIds = mutableSetOf<String>()
-        for (entry in exerciseEntries) {
+        for ((idx, entry) in exerciseEntries.withIndex()) {
             if (entry.exerciseId.isNotBlank()) {
                 affectedExerciseIds.add(entry.exerciseId)
             }
-            val logDoc = db.collection("users").document(userId).collection("logs").document()
+            val logDoc = if (workoutId.isNullOrBlank()) {
+                logsColl.document()
+            } else {
+                logsColl.document("${workoutDoc.id}_$idx")
+            }
             val logData = mapOf(
                 "workoutId" to workoutDoc.id,
                 "userId" to userId,
@@ -814,15 +869,18 @@ class WorkoutRepository(private val db: FirebaseFirestore) : WorkoutDataReposito
         // Recompute exercise PR stats strictly from actual performed logs
         recalculateExerciseStatsFromLogs(userId, affectedExerciseIds)
 
-        // Update User Profile stats: increment total workouts, add volume
-        val userRef = db.collection("users").document(userId)
-        userRef.update(
-            mapOf(
-                "totalWorkoutsLogged" to FieldValue.increment(1),
-                "totalLifetimeVolumeLbs" to FieldValue.increment(totalVolume),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
+        // Update User Profile stats only once per workout
+        if (!alreadyExists) {
+            val userRef = db.collection("users").document(userId)
+            userRef.set(
+                mapOf(
+                    "totalWorkoutsLogged" to FieldValue.increment(1),
+                    "totalLifetimeVolumeLbs" to FieldValue.increment(totalVolume),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ),
+                com.google.firebase.firestore.SetOptions.merge()
+            ).await()
+        }
 
         return workoutDoc.id
     }

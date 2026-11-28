@@ -150,6 +150,7 @@ fun DashboardScreen(
     val workoutReminderMinute by viewModel.workoutReminderMinute.collectAsState()
     val nextWorkoutReminderPlan by viewModel.nextWorkoutReminderPlan.collectAsState()
     val bodyweightSummary by viewModel.bodyweightSummary.collectAsState()
+    val syncStatus by viewModel.syncStatus.collectAsState()
 
     val profile = (profileState as? UiState.Success)?.data ?: UserProfile()
     val workouts = (workoutsState as? UiState.Success)?.data ?: emptyList()
@@ -1067,6 +1068,8 @@ fun DashboardScreen(
                 workoutReminderHour = workoutReminderHour,
                 workoutReminderMinute = workoutReminderMinute,
                 nextReminderPlan = nextWorkoutReminderPlan,
+                syncStatus = syncStatus,
+                onSyncNow = { viewModel.syncPendingChangesNow() },
                 onWeightUnitChange = { unit -> viewModel.setWeightUnit(unit) },
                 onDefaultRestChange = { secs -> viewModel.updateSettingsPreferences(defaultRestSeconds = secs) },
                 onRestNotificationsChange = { enabled -> viewModel.updateSettingsPreferences(restNotificationsEnabled = enabled) },
@@ -1481,7 +1484,8 @@ fun RecentWorkoutDetailCard(
                         workoutId = workout.id,
                         logs = workoutLogs,
                         exercisesCatalog = exercisesCatalog,
-                        weightUnit = weightUnit
+                        weightUnit = weightUnit,
+                        workoutName = workout.name
                     )
 
                     Spacer(modifier = Modifier.height(10.dp))

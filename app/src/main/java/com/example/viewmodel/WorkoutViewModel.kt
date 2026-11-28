@@ -14,9 +14,12 @@ import com.example.data.analytics.VolumeMilestone
 import com.example.data.analytics.WeightUnit
 import com.example.data.analytics.WeightUnitHelper
 import com.example.data.analytics.WorkoutAnalyticsHelper
+import com.example.data.analytics.WorkoutCompletionSummary
+import com.example.data.analytics.WorkoutCompletionSummaryHelper
 import com.example.data.export.WorkoutCsvExporter
 import com.example.data.garmin.GarminExportTracker
 import com.example.data.garmin.GarminFitExporter
+import com.example.data.local.LocalSyncStatus
 import com.example.data.model.BodyweightEntry
 import com.example.data.model.DailyNutrition
 import com.example.data.model.ExerciseRecord
@@ -235,6 +238,10 @@ class WorkoutViewModel(
     val bodyweightLogs: StateFlow<List<BodyweightEntry>> = repository.observeBodyweightLogs(currentUserId)
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val syncStatus: StateFlow<LocalSyncStatus> = repository.observeSyncStatus(currentUserId)
+        .catch { emit(LocalSyncStatus()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, LocalSyncStatus())
 
     val bodyweightSummary: StateFlow<BodyweightSummary> = combine(
         bodyweightLogs,
@@ -546,6 +553,12 @@ class WorkoutViewModel(
                 userId = currentUserId,
                 onboardingCompleted = true
             )
+        }
+    }
+
+    fun syncPendingChangesNow() {
+        viewModelScope.launch {
+            repository.syncPendingChangesNow(currentUserId)
         }
     }
 
@@ -1120,11 +1133,25 @@ class WorkoutViewModel(
         }
     }
 
+    private val _lastCompletedWorkoutSummary = MutableStateFlow<WorkoutCompletionSummary?>(null)
+    val lastCompletedWorkoutSummary: StateFlow<WorkoutCompletionSummary?> = _lastCompletedWorkoutSummary.asStateFlow()
+
+    fun clearCompletedWorkoutSummary() {
+        _lastCompletedWorkoutSummary.value = null
+    }
+
     fun finishWorkout(notes: String = "", customDate: Date? = null, onFinished: (String) -> Unit = {}) {
         val durationMins = maxOf(1, _workoutDurationSeconds.value / 60)
         val finalDate = customDate ?: _activeWorkoutDate.value
         val existingId = _editingWorkoutId.value
         val restSecs = _restTimerInitialDuration.value
+        val workoutName = _activeWorkoutName.value
+        val summaryDate = finalDate ?: Date()
+
+        val priorLogsSnapshot = (logs.value as? UiState.Success)?.data ?: emptyList()
+        val priorWorkoutsSnapshot = (workouts.value as? UiState.Success)?.data ?: emptyList()
+        val catalogSnapshot = (exercises.value as? UiState.Success)?.data ?: emptyList()
+        val latestBodyweightLbs = bodyweightSummary.value.latestWeightLbs
 
         val entries = _activeExercises.value.map { ex ->
             val completedSets = ex.sets.filter { it.completed }
@@ -1161,7 +1188,7 @@ class WorkoutViewModel(
                 repository.updateWorkoutWithExercises(
                     userId = currentUserId,
                     workoutId = existingId,
-                    workoutName = _activeWorkoutName.value,
+                    workoutName = workoutName,
                     durationMinutes = durationMins,
                     notes = notes,
                     exerciseEntries = entries,
@@ -1172,7 +1199,7 @@ class WorkoutViewModel(
             } else {
                 repository.saveWorkout(
                     userId = currentUserId,
-                    workoutName = _activeWorkoutName.value,
+                    workoutName = workoutName,
                     durationMinutes = durationMins,
                     notes = notes,
                     exerciseEntries = entries,
@@ -1180,6 +1207,43 @@ class WorkoutViewModel(
                     restSeconds = restSecs
                 )
             }
+
+            val dateStr = sdfDate.format(summaryDate)
+            val savedLogsForSummary = entries.mapIndexed { idx, entry ->
+                WorkoutExerciseLog(
+                    id = "${resultId}_${entry.exerciseId}_$idx",
+                    workoutId = resultId,
+                    userId = currentUserId,
+                    exerciseId = entry.exerciseId,
+                    exerciseName = entry.exerciseName,
+                    category = entry.category,
+                    trackingType = entry.trackingType.id,
+                    sets = entry.sets.map { it.toMap() },
+                    maxWeightLbs = entry.maxWeight,
+                    totalVolumeLbs = entry.totalVolume,
+                    estimatedOneRepMaxLbs = entry.estimated1RM,
+                    bestDurationSeconds = entry.bestDurationSeconds,
+                    totalDurationSeconds = entry.totalDurationSeconds,
+                    totalReps = entry.totalReps,
+                    dateString = dateStr
+                )
+            }
+
+            _lastCompletedWorkoutSummary.value = WorkoutCompletionSummaryHelper.buildSummary(
+                workoutId = resultId,
+                workoutName = workoutName,
+                durationMinutes = durationMins,
+                notes = notes,
+                restSeconds = restSecs,
+                workoutDate = summaryDate,
+                currentLogs = savedLogsForSummary,
+                priorLogs = priorLogsSnapshot,
+                priorWorkouts = priorWorkoutsSnapshot,
+                exercisesCatalog = catalogSnapshot,
+                latestBodyweightLbs = latestBodyweightLbs,
+                isEditMode = existingId != null
+            )
+
             discardWorkout()
             onFinished(resultId)
             triggerBackgroundSheetSyncIfLinked()
@@ -1969,6 +2033,7 @@ class WorkoutViewModel(
 
     suspend fun deleteAllUserData(): Result<Unit> {
         return try {
+            _lastCompletedWorkoutSummary.value = null
             discardWorkout()
             nutritionMutex.withLock {
                 latestNutritionCache.clear()
