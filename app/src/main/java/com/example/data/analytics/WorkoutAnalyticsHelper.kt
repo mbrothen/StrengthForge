@@ -29,6 +29,28 @@ data class DashboardMetrics(
     val adherenceLabel: String
 )
 
+data class StreakWeekStatus(
+    val weekStartMillis: Long,
+    val weekLabel: String,
+    val workoutCount: Int,
+    val totalVolumeLbs: Double,
+    val isCurrentWeek: Boolean,
+    val isActiveInStreak: Boolean
+)
+
+data class WeeklyStreakDetails(
+    val currentStreakWeeks: Int,
+    val longestStreakWeeks: Int,
+    val thisWeekWorkoutsCount: Int,
+    val isCurrentWeekCompleted: Boolean,
+    val isStreakAtRisk: Boolean,
+    val daysRemainingInWeek: Int,
+    val totalActiveWeeks: Int,
+    val totalWorkoutsCount: Int,
+    val weekStartDayLabel: String,
+    val recentWeeks: List<StreakWeekStatus>
+)
+
 data class VolumeMilestone(
     val label: String,
     val volumeLbs: Double
@@ -191,6 +213,117 @@ object WorkoutAnalyticsHelper {
             cal.add(Calendar.DAY_OF_YEAR, -7)
         }
         return streak
+    }
+
+    fun computeWeeklyStreakDetails(
+        workouts: List<WorkoutSession>,
+        now: Date = Date(),
+        firstDayOfWeek: Weekday = Weekday.MONDAY,
+        recentWeekCount: Int = 8
+    ): WeeklyStreakDetails {
+        val workoutsByWeek = mutableMapOf<Long, MutableList<WorkoutSession>>()
+        workouts.forEach { workout ->
+            val date = resolveWorkoutDate(workout) ?: return@forEach
+            val wkStart = startOfWeekMillis(date, firstDayOfWeek)
+            workoutsByWeek.getOrPut(wkStart) { mutableListOf() }.add(workout)
+        }
+
+        val workoutWeekStarts = workoutsByWeek.keys
+        val currentWeekStart = startOfWeekMillis(now, firstDayOfWeek)
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = currentWeekStart
+            this.firstDayOfWeek = firstDayOfWeek.calendarDayOfWeek
+        }
+
+        val currentStreakWeekStarts = mutableSetOf<Long>()
+        val hasCurrentWeek = workoutWeekStarts.contains(currentWeekStart)
+        var walkAvailable = true
+        if (!hasCurrentWeek) {
+            cal.add(Calendar.DAY_OF_YEAR, -7)
+            if (!workoutWeekStarts.contains(cal.timeInMillis)) {
+                walkAvailable = false
+            }
+        }
+        if (walkAvailable) {
+            while (workoutWeekStarts.contains(cal.timeInMillis)) {
+                currentStreakWeekStarts.add(cal.timeInMillis)
+                cal.add(Calendar.DAY_OF_YEAR, -7)
+            }
+        }
+        val currentStreakWeeks = currentStreakWeekStarts.size
+
+        // Compute longest historical consecutive-week streak across all workouts
+        val sortedWeeksAsc = workoutWeekStarts.sorted()
+        var longestStreakWeeks = 0
+        var runningStreak = 0
+        var prevCal: Calendar? = null
+        for (weekMillis in sortedWeeksAsc) {
+            if (prevCal == null) {
+                runningStreak = 1
+            } else {
+                val expectedCal = (prevCal.clone() as Calendar).apply {
+                    add(Calendar.DAY_OF_YEAR, 7)
+                }
+                if (expectedCal.timeInMillis == weekMillis) {
+                    runningStreak++
+                } else {
+                    runningStreak = 1
+                }
+            }
+            if (runningStreak > longestStreakWeeks) {
+                longestStreakWeeks = runningStreak
+            }
+            prevCal = Calendar.getInstance().apply {
+                timeInMillis = weekMillis
+                this.firstDayOfWeek = firstDayOfWeek.calendarDayOfWeek
+            }
+        }
+        longestStreakWeeks = maxOf(longestStreakWeeks, currentStreakWeeks)
+
+        val nowCal = Calendar.getInstance().apply {
+            time = now
+            this.firstDayOfWeek = firstDayOfWeek.calendarDayOfWeek
+        }
+        val currentIso = Weekday.fromCalendarDayOfWeek(nowCal.get(Calendar.DAY_OF_WEEK)).isoDay
+        val daysSinceStart = (currentIso - firstDayOfWeek.isoDay + 7) % 7
+        val daysRemainingInWeek = (6 - daysSinceStart) + 1
+
+        val thisWeekWorkoutsCount = workoutsByWeek[currentWeekStart]?.size ?: 0
+        val isCurrentWeekCompleted = thisWeekWorkoutsCount > 0
+        val isStreakAtRisk = currentStreakWeeks > 0 && !isCurrentWeekCompleted
+
+        val shortMonthDaySdf = SimpleDateFormat("MMM d", Locale.US)
+        val count = recentWeekCount.coerceIn(4, 16)
+        val recentWeeks = (count - 1 downTo 0).map { weeksAgo ->
+            val wkCal = Calendar.getInstance().apply {
+                timeInMillis = currentWeekStart
+                this.firstDayOfWeek = firstDayOfWeek.calendarDayOfWeek
+                add(Calendar.DAY_OF_YEAR, -7 * weeksAgo)
+            }
+            val wkMillis = wkCal.timeInMillis
+            val wkWorkouts = workoutsByWeek[wkMillis].orEmpty()
+            StreakWeekStatus(
+                weekStartMillis = wkMillis,
+                weekLabel = if (weeksAgo == 0) "This Wk" else shortMonthDaySdf.format(Date(wkMillis)),
+                workoutCount = wkWorkouts.size,
+                totalVolumeLbs = wkWorkouts.sumOf { it.totalVolumeLbs },
+                isCurrentWeek = weeksAgo == 0,
+                isActiveInStreak = currentStreakWeekStarts.contains(wkMillis)
+            )
+        }
+
+        return WeeklyStreakDetails(
+            currentStreakWeeks = currentStreakWeeks,
+            longestStreakWeeks = longestStreakWeeks,
+            thisWeekWorkoutsCount = thisWeekWorkoutsCount,
+            isCurrentWeekCompleted = isCurrentWeekCompleted,
+            isStreakAtRisk = isStreakAtRisk,
+            daysRemainingInWeek = daysRemainingInWeek,
+            totalActiveWeeks = workoutWeekStarts.size,
+            totalWorkoutsCount = workouts.size,
+            weekStartDayLabel = firstDayOfWeek.fullName,
+            recentWeeks = recentWeeks
+        )
     }
 
     private fun startOfWeekMillis(date: Date, firstDayOfWeek: Weekday): Long {

@@ -10,10 +10,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -96,10 +98,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.analytics.DashboardTimeframe
+import com.example.data.analytics.WeeklyStreakDetails
 import com.example.data.analytics.WeightUnit
 import com.example.data.analytics.WeightUnitHelper
 import com.example.data.analytics.WorkoutAnalyticsHelper
@@ -165,10 +172,18 @@ fun DashboardScreen(
     var selectedTimeframe by remember { mutableStateOf(DashboardTimeframe.THIS_WEEK) }
     var showAccountDialog by remember { mutableStateOf(false) }
     var showShareOptionsSheet by remember { mutableStateOf(false) }
+    var showStreakDetailsDialog by remember { mutableStateOf(false) }
     var showLogPastWorkoutDialog by remember { mutableStateOf(false) }
     var launcherInitialDate by remember { mutableStateOf<Date?>(null) }
     var workoutToEdit by remember { mutableStateOf<WorkoutSession?>(null) }
     var workoutToDelete by remember { mutableStateOf<WorkoutSession?>(null) }
+
+    val streakDetails = remember(workouts, firstDayOfWeek) {
+        WorkoutAnalyticsHelper.computeWeeklyStreakDetails(
+            workouts = workouts,
+            firstDayOfWeek = firstDayOfWeek
+        )
+    }
 
     val performedPrs = remember(exercises, allLogs) {
         WorkoutAnalyticsHelper.computePerformedExercisePrs(allLogs, exercises)
@@ -226,28 +241,42 @@ fun DashboardScreen(
                     )
                 }
 
-                // Streak Flame Pill with tonal container
+                // Interactive Streak Flame Button with >=48dp touch target
+                val streakAccent = Color(0xFFF97316)
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    onClick = { showStreakDetailsDialog = true },
+                    shape = RoundedCornerShape(14.dp),
                     color = Color(0xFF2E1705),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF97316))
+                    border = androidx.compose.foundation.BorderStroke(1.dp, streakAccent),
+                    modifier = Modifier
+                        .semantics {
+                            contentDescription = "$weeklyStreak week streak. Tap to view streak details."
+                        }
+                        .testTag("dashboard_streak_button")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Default.LocalFireDepartment,
-                            contentDescription = "Streak",
-                            tint = Color(0xFFF97316),
+                            contentDescription = null,
+                            tint = streakAccent,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "$weeklyStreak Wk Streak",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFF97316),
+                            color = streakAccent,
                             fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = streakAccent.copy(alpha = 0.85f),
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
@@ -476,10 +505,11 @@ fun DashboardScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // 4-Card Statistics Grid
+        // 4-Card Statistics Grid (uniform card sizing across rows and columns)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(IntrinsicSize.Max)
                 .padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -490,7 +520,10 @@ fun DashboardScreen(
                 subtextColor = if (totalWorkouts > 0) GainGreen else TextSecondary,
                 icon = Icons.AutoMirrored.Filled.ShowChart,
                 iconColor = CyanAccent,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .testTag("stat_card_workouts")
             )
             M3StatCard(
                 title = if (primaryPR != null) "${primaryPR.exercise.name} PR" else "Top Lift PR",
@@ -507,7 +540,10 @@ fun DashboardScreen(
                     { viewModel.preparePrsSocialShare() }
                 } else null,
                 shareTestTag = "dashboard_share_pr_card_button",
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .testTag("stat_card_pr")
             )
         }
 
@@ -516,6 +552,7 @@ fun DashboardScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(IntrinsicSize.Max)
                 .padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -526,7 +563,10 @@ fun DashboardScreen(
                 subtextColor = TextSecondary,
                 icon = Icons.Default.Timer,
                 iconColor = ElectricTeal,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .testTag("stat_card_duration")
             )
             M3StatCard(
                 title = "Sets Completed",
@@ -535,7 +575,10 @@ fun DashboardScreen(
                 subtextColor = AmberGold,
                 icon = Icons.Default.FitnessCenter,
                 iconColor = Color(0xFFA855F7),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .testTag("stat_card_sets")
             )
         }
 
@@ -1115,6 +1158,24 @@ fun DashboardScreen(
                 onDismiss = { showShareOptionsSheet = false }
             )
         }
+
+        if (showStreakDetailsDialog) {
+            WeeklyStreakDetailsDialog(
+                details = streakDetails,
+                weightUnit = weightUnit,
+                onStartWorkoutClick = {
+                    showStreakDetailsDialog = false
+                    val suggestedRoutine = todaySuggestion.routine
+                    if (suggestedRoutine != null) {
+                        viewModel.startWorkoutWithRoutine(suggestedRoutine)
+                    } else {
+                        viewModel.startWorkout("Push Day A - Chest & Triceps")
+                    }
+                    onNavigateToWorkout()
+                },
+                onDismiss = { showStreakDetailsDialog = false }
+            )
+        }
     }
 }
 
@@ -1284,14 +1345,21 @@ fun M3StatCard(
     shareTestTag: String? = null
 ) {
     Card(
-        modifier = modifier,
+        modifier = modifier.defaultMinSize(minHeight = 156.dp),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = SurfaceCard),
         border = androidx.compose.foundation.BorderStroke(1.dp, SurfaceCardBorder)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1325,26 +1393,328 @@ fun M3StatCard(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = value,
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = subtext,
-                style = MaterialTheme.typography.labelSmall,
-                color = subtextColor,
-                fontWeight = FontWeight.SemiBold
-            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Column {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtext,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = subtextColor,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun WeeklyStreakDetailsDialog(
+    details: WeeklyStreakDetails,
+    weightUnit: WeightUnit,
+    onStartWorkoutClick: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val streakAccent = Color(0xFFF97316)
+    val streakBg = Color(0xFF2E1705)
+    val statusColor = when {
+        details.isCurrentWeekCompleted -> GainGreen
+        details.isStreakAtRisk -> AmberGold
+        else -> TextSecondary
+    }
+    val statusText = when {
+        details.isCurrentWeekCompleted ->
+            "This week locked in · ${details.thisWeekWorkoutsCount} workout${if (details.thisWeekWorkoutsCount == 1) "" else "s"} logged"
+        details.isStreakAtRisk ->
+            "${details.daysRemainingInWeek} day${if (details.daysRemainingInWeek == 1) "" else "s"} left this week to protect your ${details.currentStreakWeeks}-week streak"
+        else ->
+            "Log 1 workout this week to start a new streak"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceCard,
+        modifier = Modifier.testTag("weekly_streak_dialog"),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(streakBg)
+                        .border(1.dp, streakAccent.copy(alpha = 0.7f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.LocalFireDepartment,
+                        contentDescription = null,
+                        tint = streakAccent,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = if (details.currentStreakWeeks > 0) {
+                            "${details.currentStreakWeeks}-Week Streak"
+                        } else {
+                            "Weekly Streak"
+                        },
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${details.totalActiveWeeks} active weeks · ${details.totalWorkoutsCount} total sessions",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Status Pill
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(statusColor.copy(alpha = 0.14f))
+                        .border(1.dp, statusColor.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = statusColor,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                // 3-Column Streak KPI Strip
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StreakStatBox(
+                        label = "Current",
+                        value = "${details.currentStreakWeeks} wk",
+                        accent = streakAccent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                    StreakStatBox(
+                        label = "Best Streak",
+                        value = "${details.longestStreakWeeks} wk",
+                        accent = AmberGold,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                    StreakStatBox(
+                        label = "This Week",
+                        value = "${details.thisWeekWorkoutsCount} log",
+                        accent = ElectricTeal,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                }
+
+                // 8-Week Consistency Timeline
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF0F172A))
+                        .border(1.dp, SurfaceCardBorder, RoundedCornerShape(14.dp))
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        text = "LAST 8 WEEKS CONSISTENCY",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.5.sp
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        details.recentWeeks.forEach { week ->
+                            val hasWorkouts = week.workoutCount > 0
+                            val tileBg = when {
+                                week.isActiveInStreak && hasWorkouts -> streakAccent.copy(alpha = 0.22f)
+                                hasWorkouts -> ElectricTeal.copy(alpha = 0.16f)
+                                week.isCurrentWeek && details.isStreakAtRisk -> AmberGold.copy(alpha = 0.14f)
+                                else -> Color(0xFF1E293B).copy(alpha = 0.65f)
+                            }
+                            val tileBorder = when {
+                                week.isActiveInStreak && hasWorkouts -> streakAccent
+                                hasWorkouts -> ElectricTeal.copy(alpha = 0.7f)
+                                week.isCurrentWeek -> AmberGold.copy(alpha = 0.7f)
+                                else -> SurfaceCardBorder
+                            }
+                            val iconTint = when {
+                                week.isActiveInStreak && hasWorkouts -> streakAccent
+                                hasWorkouts -> ElectricTeal
+                                week.isCurrentWeek && details.isStreakAtRisk -> AmberGold
+                                else -> Color(0xFF64748B)
+                            }
+
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(42.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(tileBg)
+                                        .border(1.dp, tileBorder, RoundedCornerShape(8.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (hasWorkouts) {
+                                        Text(
+                                            text = "${week.workoutCount}x",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = iconTint,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    } else {
+                                        Text(
+                                            text = if (week.isCurrentWeek && details.isStreakAtRisk) "•" else "–",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = iconTint,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = if (week.isCurrentWeek) "Now" else week.weekLabel.substringBefore(" ") + "\n" + week.weekLabel.substringAfter(" "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 9.sp,
+                                    lineHeight = 10.sp,
+                                    color = if (week.isCurrentWeek) AmberGold else TextSecondary,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+
+                    val thisWeekVolume = details.recentWeeks.lastOrNull()?.totalVolumeLbs ?: 0.0
+                    if (thisWeekVolume > 0.0) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "This week's volume: ${WeightUnitHelper.formatVolumeWithUnit(thisWeekVolume, weightUnit)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ElectricTeal,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                // Rules explanation
+                Text(
+                    text = "How streaks work: Complete at least 1 logged workout each training week (starting ${details.weekStartDayLabel}) to extend your streak.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+        },
+        confirmButton = {
+            if (!details.isCurrentWeekCompleted) {
+                Button(
+                    onClick = onStartWorkoutClick,
+                    colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Log Workout", fontWeight = FontWeight.Bold)
+                }
+            } else {
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Keep Going", fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        dismissButton = {
+            if (!details.isCurrentWeekCompleted) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Close", color = TextSecondary)
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun StreakStatBox(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF0F172A))
+            .border(1.dp, SurfaceCardBorder, RoundedCornerShape(12.dp))
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            color = accent,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = TextSecondary,
+            fontSize = 10.sp,
+            maxLines = 1
+        )
     }
 }
 

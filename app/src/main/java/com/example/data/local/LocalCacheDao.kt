@@ -215,6 +215,7 @@ interface LocalCacheDao {
             SyncOpType.UPDATE_USER_PREFERENCES.name,
             SyncOpType.UPDATE_MACRO_TARGETS.name,
             SyncOpType.SAVE_MEAL_PRESETS.name,
+            SyncOpType.SAVE_EQUIPMENT_PRESETS.name,
             SyncOpType.UPDATE_GOOGLE_SHEET_META.name,
             SyncOpType.UPDATE_AUTO_SYNC_SHEETS.name,
             SyncOpType.SAVE_WORKOUT.name,

@@ -160,6 +160,14 @@ object LocalCacheJsonCodec {
     fun decodeMealPresets(json: String?): List<MealPreset> {
         return decodeMapList(json).mapNotNull { MealPreset.fromMap(it) }
     }
+
+    fun encodeEquipmentPresets(presets: List<com.example.data.analytics.BarEquipment>): String {
+        return encodeMapList(presets.map { it.toMap() })
+    }
+
+    fun decodeEquipmentPresets(json: String?): List<com.example.data.analytics.BarEquipment> {
+        return decodeMapList(json).mapNotNull { com.example.data.analytics.BarEquipment.fromMap(it) }
+    }
 }
 
 fun UserProfile.toEntity(
@@ -195,6 +203,7 @@ fun UserProfile.toEntity(
         workoutReminderHour = workoutReminderHour,
         workoutReminderMinute = workoutReminderMinute,
         mealPresetsJson = LocalCacheJsonCodec.encodeMapList(mealPresets),
+        equipmentPresetsJson = LocalCacheJsonCodec.encodeMapList(equipmentPresets),
         updatedAtMs = updatedAt?.toDate()?.time ?: System.currentTimeMillis(),
         needsRemoteSeedCheck = needsRemoteSeedCheck
     )
@@ -228,6 +237,7 @@ fun CachedUserProfileEntity.toDomain(): UserProfile = UserProfile(
     workoutReminderHour = workoutReminderHour,
     workoutReminderMinute = workoutReminderMinute,
     mealPresets = LocalCacheJsonCodec.decodeMapList(mealPresetsJson),
+    equipmentPresets = LocalCacheJsonCodec.decodeMapList(equipmentPresetsJson),
     updatedAt = if (updatedAtMs > 0L) Timestamp(Date(updatedAtMs)) else null
 )
 
@@ -329,6 +339,8 @@ fun ExerciseRecord.toEntity(
     primaryMusclesJson = LocalCacheJsonCodec.encodeStringList(primaryMuscles),
     secondaryMusclesJson = LocalCacheJsonCodec.encodeStringList(secondaryMuscles),
     notes = notes,
+    equipmentId = equipmentId,
+    barWeightLbs = barWeightLbs,
     lastLoggedDateMs = lastLoggedDate?.toDate()?.time ?: System.currentTimeMillis(),
     pendingSync = pendingSync
 )
@@ -354,6 +366,8 @@ fun CachedExerciseRecordEntity.toDomain(): ExerciseRecord = ExerciseRecord(
     primaryMuscles = LocalCacheJsonCodec.decodeStringList(primaryMusclesJson),
     secondaryMuscles = LocalCacheJsonCodec.decodeStringList(secondaryMusclesJson),
     notes = notes,
+    equipmentId = equipmentId,
+    barWeightLbs = barWeightLbs,
     lastLoggedDate = if (lastLoggedDateMs > 0L) Timestamp(Date(lastLoggedDateMs)) else null
 )
 

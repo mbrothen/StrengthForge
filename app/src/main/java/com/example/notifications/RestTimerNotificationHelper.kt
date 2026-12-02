@@ -2,6 +2,7 @@ package com.example.notifications
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -20,10 +21,12 @@ import com.example.R
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import java.util.concurrent.atomic.AtomicLong
 
 sealed interface RestTimerNotificationAction {
     data class Extend(val addedSeconds: Int = 15, val newRemainingSeconds: Int) : RestTimerNotificationAction
     data object Skip : RestTimerNotificationAction
+    data class Completed(val sessionId: Long) : RestTimerNotificationAction
 }
 
 object RestTimerNotificationHelper {
@@ -43,13 +46,23 @@ object RestTimerNotificationHelper {
     const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
     const val EXTRA_TITLE = "extra_title"
     const val EXTRA_BODY = "extra_body"
+    const val EXTRA_SESSION_ID = "extra_session_id"
+    const val EXTRA_END_ELAPSED_MS = "extra_end_elapsed_ms"
+    const val EXTRA_END_WALL_MS = "extra_end_wall_ms"
+    const val EXTRA_WORKOUT_NAME = "extra_workout_name"
 
     private const val PREFS_NAME = "strengthforge_rest_timer_prefs"
     private const val KEY_END_ELAPSED_MS = "rest_end_elapsed_ms"
+    private const val KEY_END_WALL_MS = "rest_end_wall_ms"
     private const val KEY_WORKOUT_NAME = "rest_workout_name"
     private const val KEY_WAS_SKIPPED = "rest_was_skipped"
+    private const val KEY_ACTIVE_SESSION_ID = "rest_active_session_id"
+    private const val KEY_LAST_COMPLETED_SESSION_ID = "rest_last_completed_session_id"
 
-    private val _actionFlow = MutableSharedFlow<RestTimerNotificationAction>(extraBufferCapacity = 8)
+    private val sessionSequence = AtomicLong(1L)
+    private val completionLock = Any()
+
+    private val _actionFlow = MutableSharedFlow<RestTimerNotificationAction>(extraBufferCapacity = 16)
     val actionFlow: SharedFlow<RestTimerNotificationAction> = _actionFlow.asSharedFlow()
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -58,6 +71,12 @@ object RestTimerNotificationHelper {
             context,
             Manifest.permission.POST_NOTIFICATIONS
         ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun canScheduleExactAlarms(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+        return runCatching { alarmManager.canScheduleExactAlarms() }.getOrDefault(false)
     }
 
     fun ensureNotificationChannel(context: Context) {
@@ -80,7 +99,7 @@ object RestTimerNotificationHelper {
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0L, 220L, 140L, 280L)
                 setSound(soundUri, audioAttributes)
-                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             manager.createNotificationChannel(channel)
         }
@@ -94,10 +113,16 @@ object RestTimerNotificationHelper {
                 description = context.getString(R.string.rest_timer_active_channel_description)
                 setSound(null, null)
                 enableVibration(false)
-                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             manager.createNotificationChannel(activeChannel)
         }
+    }
+
+    private fun nextSessionId(): Long {
+        val candidate = System.currentTimeMillis().coerceAtLeast(1L)
+        val seq = sessionSequence.getAndIncrement()
+        return (candidate shl 10) or (seq and 0x3FFL)
     }
 
     fun scheduleRestAlarm(
@@ -107,15 +132,33 @@ object RestTimerNotificationHelper {
         body: String = "Time to hit your next working set!",
         workoutName: String = "Workout",
         showLockscreenControls: Boolean = true
-    ) {
+    ): Long {
         val clamped = delaySeconds.coerceIn(1, 900)
-        val endElapsedMs = SystemClock.elapsedRealtime() + clamped * 1000L
-        saveActiveRestState(context, endElapsedMs, workoutName, skipped = false)
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowWall = System.currentTimeMillis()
+        val durationMs = clamped * 1000L
+        val endElapsedMs = nowElapsed + durationMs
+        val endWallMs = nowWall + durationMs
+        val sessionId = nextSessionId()
+
+        synchronized(completionLock) {
+            saveActiveRestState(
+                context = context,
+                endElapsedMs = endElapsedMs,
+                endWallMs = endWallMs,
+                workoutName = workoutName,
+                skipped = false,
+                sessionId = sessionId
+            )
+        }
 
         scheduleAlarm(
             context = context,
             requestCode = REQUEST_CODE_REST_TIMER,
             delaySeconds = clamped,
+            endElapsedMs = endElapsedMs,
+            endWallMs = endWallMs,
+            sessionId = sessionId,
             title = title,
             body = body
         )
@@ -124,18 +167,63 @@ object RestTimerNotificationHelper {
             showActiveRestNotification(
                 context = context,
                 remainingSeconds = clamped,
+                endWallTimeMs = endWallMs,
                 workoutName = workoutName
             )
+            startRestTimerService(
+                context = context,
+                sessionId = sessionId,
+                endElapsedMs = endElapsedMs,
+                endWallMs = endWallMs,
+                workoutName = workoutName,
+                title = title,
+                body = body
+            )
+        }
+
+        return sessionId
+    }
+
+    private fun startRestTimerService(
+        context: Context,
+        sessionId: Long,
+        endElapsedMs: Long,
+        endWallMs: Long,
+        workoutName: String,
+        title: String,
+        body: String
+    ) {
+        runCatching {
+            val serviceIntent = Intent(context, RestTimerService::class.java).apply {
+                action = RestTimerService.ACTION_START_OR_UPDATE
+                putExtra(EXTRA_SESSION_ID, sessionId)
+                putExtra(EXTRA_END_ELAPSED_MS, endElapsedMs)
+                putExtra(EXTRA_END_WALL_MS, endWallMs)
+                putExtra(EXTRA_WORKOUT_NAME, workoutName)
+                putExtra(EXTRA_TITLE, title)
+                putExtra(EXTRA_BODY, body)
+            }
+            ContextCompat.startForegroundService(context, serviceIntent)
         }
     }
 
-    fun showActiveRestNotification(
+    private fun stopRestTimerService(context: Context) {
+        runCatching {
+            val stopIntent = Intent(context, RestTimerService::class.java).apply {
+                action = RestTimerService.ACTION_STOP
+            }
+            context.startService(stopIntent)
+        }
+    }
+
+    fun buildActiveRestNotification(
         context: Context,
         remainingSeconds: Int,
-        workoutName: String = "Workout"
-    ) {
+        endWallTimeMs: Long = System.currentTimeMillis() + remainingSeconds.coerceAtLeast(1) * 1000L,
+        workoutName: String = "Workout",
+        timeoutAfterMs: Long = remainingSeconds.coerceAtLeast(1) * 1000L
+    ): Notification {
         ensureNotificationChannel(context)
-        if (!hasNotificationPermission(context) || remainingSeconds <= 0) return
 
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -167,20 +255,22 @@ object RestTimerNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val endWallTimeMs = System.currentTimeMillis() + remainingSeconds * 1000L
+        val clampedTimeoutMs = timeoutAfterMs.coerceAtLeast(1000L)
         val builder = NotificationCompat.Builder(context, CHANNEL_ACTIVE_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("Rest Timer · ${workoutName.ifBlank { "Workout" }}")
-            .setContentText("Resting between sets (${remainingSeconds}s)")
+            .setContentText("Resting between sets (${remainingSeconds.coerceAtLeast(1)}s)")
             .setWhen(endWallTimeMs)
             .setShowWhen(true)
             .setUsesChronometer(true)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setTimeoutAfter(clampedTimeoutMs)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(contentIntent)
             .addAction(0, "+15s", extendPendingIntent)
             .addAction(0, "Skip", skipPendingIntent)
@@ -189,8 +279,29 @@ object RestTimerNotificationHelper {
             builder.setChronometerCountDown(true)
         }
 
+        return builder.build()
+    }
+
+    fun showActiveRestNotification(
+        context: Context,
+        remainingSeconds: Int,
+        endWallTimeMs: Long = System.currentTimeMillis() + remainingSeconds.coerceAtLeast(1) * 1000L,
+        workoutName: String = "Workout"
+    ) {
+        ensureNotificationChannel(context)
+        if (!hasNotificationPermission(context) || remainingSeconds <= 0) return
+
+        val remainingMs = (endWallTimeMs - System.currentTimeMillis()).coerceAtLeast(remainingSeconds * 1000L)
+        val notification = buildActiveRestNotification(
+            context = context,
+            remainingSeconds = remainingSeconds,
+            endWallTimeMs = endWallTimeMs,
+            workoutName = workoutName,
+            timeoutAfterMs = remainingMs
+        )
+
         try {
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_REST_ACTIVE, builder.build())
+            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_REST_ACTIVE, notification)
         } catch (_: SecurityException) {
         }
     }
@@ -207,9 +318,11 @@ object RestTimerNotificationHelper {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 val currentEnd = prefs.getLong(KEY_END_ELAPSED_MS, 0L)
                 val workoutName = prefs.getString(KEY_WORKOUT_NAME, "Workout").orEmpty().ifBlank { "Workout" }
-                val remainingBefore = ((currentEnd - SystemClock.elapsedRealtime() + 999L) / 1000L)
-                    .toInt()
-                    .coerceAtLeast(0)
+                val remainingBefore = if (currentEnd > SystemClock.elapsedRealtime()) {
+                    ((currentEnd - SystemClock.elapsedRealtime() + 999L) / 1000L).toInt().coerceAtLeast(0)
+                } else {
+                    0
+                }
                 val newRemaining = (remainingBefore + 15).coerceIn(5, 900)
                 scheduleRestAlarm(
                     context = context,
@@ -234,9 +347,71 @@ object RestTimerNotificationHelper {
         }
     }
 
+    fun completeRestTimerIfPending(
+        context: Context,
+        sessionId: Long,
+        title: String = "Rest Complete",
+        body: String = "Time to hit your next working set!",
+        postFinishedNotification: Boolean = true,
+        silentFinishedNotification: Boolean = true
+    ): Boolean {
+        synchronized(completionLock) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val activeSessionId = prefs.getLong(KEY_ACTIVE_SESSION_ID, 0L)
+            val lastCompletedId = prefs.getLong(KEY_LAST_COMPLETED_SESSION_ID, 0L)
+            val wasSkipped = prefs.getBoolean(KEY_WAS_SKIPPED, false)
+
+            if (sessionId > 0L) {
+                if (wasSkipped || lastCompletedId == sessionId) {
+                    return false
+                }
+                if (activeSessionId > 0L && activeSessionId != sessionId) {
+                    return false
+                }
+            }
+
+            prefs.edit()
+                .putLong(KEY_END_ELAPSED_MS, 0L)
+                .putLong(KEY_END_WALL_MS, 0L)
+                .putString(KEY_WORKOUT_NAME, "")
+                .putBoolean(KEY_WAS_SKIPPED, false)
+                .putLong(KEY_ACTIVE_SESSION_ID, 0L)
+                .apply {
+                    if (sessionId > 0L) {
+                        putLong(KEY_LAST_COMPLETED_SESSION_ID, sessionId)
+                    }
+                }
+                .apply()
+        }
+
+        cancelAlarm(context, REQUEST_CODE_REST_TIMER)
+        cancelActiveRestNotification(context)
+        stopRestTimerService(context)
+
+        if (sessionId > 0L) {
+            _actionFlow.tryEmit(RestTimerNotificationAction.Completed(sessionId))
+        }
+
+        if (postFinishedNotification) {
+            showTimerFinishedNotification(
+                context = context,
+                notificationId = REQUEST_CODE_REST_TIMER,
+                title = title,
+                body = body,
+                silent = silentFinishedNotification
+            )
+        }
+        return true
+    }
+
     fun readPersistedEndElapsedMs(context: Context): Long {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getLong(KEY_END_ELAPSED_MS, 0L)
+    }
+
+    fun readActiveSessionId(context: Context): Long {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong(KEY_ACTIVE_SESSION_ID, 0L)
     }
 
     fun wasPersistedRestSkipped(context: Context): Boolean {
@@ -247,13 +422,17 @@ object RestTimerNotificationHelper {
     private fun saveActiveRestState(
         context: Context,
         endElapsedMs: Long,
+        endWallMs: Long,
         workoutName: String,
-        skipped: Boolean
+        skipped: Boolean,
+        sessionId: Long
     ) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putLong(KEY_END_ELAPSED_MS, endElapsedMs)
+            .putLong(KEY_END_WALL_MS, endWallMs)
             .putString(KEY_WORKOUT_NAME, workoutName)
             .putBoolean(KEY_WAS_SKIPPED, skipped)
+            .putLong(KEY_ACTIVE_SESSION_ID, sessionId)
             .apply()
     }
 
@@ -263,19 +442,34 @@ object RestTimerNotificationHelper {
         title: String = "Timed Hold Complete",
         body: String = "Hold target reached — set marked complete!"
     ) {
+        val clamped = delaySeconds.coerceAtLeast(1)
+        val durationMs = clamped * 1000L
         scheduleAlarm(
             context = context,
             requestCode = REQUEST_CODE_HOLD_TIMER,
-            delaySeconds = delaySeconds,
+            delaySeconds = clamped,
+            endElapsedMs = SystemClock.elapsedRealtime() + durationMs,
+            endWallMs = System.currentTimeMillis() + durationMs,
+            sessionId = 0L,
             title = title,
             body = body
         )
     }
 
     fun cancelRestAlarm(context: Context, markSkipped: Boolean = false) {
+        synchronized(completionLock) {
+            saveActiveRestState(
+                context = context,
+                endElapsedMs = 0L,
+                endWallMs = 0L,
+                workoutName = "",
+                skipped = markSkipped,
+                sessionId = 0L
+            )
+        }
         cancelAlarm(context, REQUEST_CODE_REST_TIMER)
         cancelActiveRestNotification(context)
-        saveActiveRestState(context, endElapsedMs = 0L, workoutName = "", skipped = markSkipped)
+        stopRestTimerService(context)
     }
 
     fun cancelHoldAlarm(context: Context) {
@@ -286,6 +480,9 @@ object RestTimerNotificationHelper {
         context: Context,
         requestCode: Int,
         delaySeconds: Int,
+        endElapsedMs: Long,
+        endWallMs: Long,
+        sessionId: Long,
         title: String,
         body: String
     ) {
@@ -296,15 +493,32 @@ object RestTimerNotificationHelper {
             val pendingIntent = buildAlarmPendingIntent(
                 context = context,
                 requestCode = requestCode,
+                sessionId = sessionId,
                 title = title,
                 body = body
             )
-            val triggerAt = SystemClock.elapsedRealtime() + delaySeconds * 1000L
-            alarmManager.setAndAllowWhileIdle(
-                AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                triggerAt,
-                pendingIntent
-            )
+
+            if (canScheduleExactAlarms(context)) {
+                val showAppIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                }
+                val showPendingIntent = PendingIntent.getActivity(
+                    context,
+                    requestCode + 100,
+                    showAppIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                alarmManager.setAlarmClock(
+                    AlarmManager.AlarmClockInfo(endWallMs, showPendingIntent),
+                    pendingIntent
+                )
+            } else {
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    endElapsedMs,
+                    pendingIntent
+                )
+            }
         }
     }
 
@@ -326,11 +540,13 @@ object RestTimerNotificationHelper {
     private fun buildAlarmPendingIntent(
         context: Context,
         requestCode: Int,
+        sessionId: Long,
         title: String,
         body: String
     ): PendingIntent {
         val intent = Intent(context, RestTimerAlarmReceiver::class.java).apply {
             putExtra(EXTRA_NOTIFICATION_ID, requestCode)
+            putExtra(EXTRA_SESSION_ID, sessionId)
             putExtra(EXTRA_TITLE, title)
             putExtra(EXTRA_BODY, body)
         }
@@ -346,12 +562,12 @@ object RestTimerNotificationHelper {
         context: Context,
         notificationId: Int = REQUEST_CODE_REST_TIMER,
         title: String = "Rest Complete",
-        body: String = "Time to hit your next working set!"
+        body: String = "Time to hit your next working set!",
+        silent: Boolean = false
     ) {
         ensureNotificationChannel(context)
         if (notificationId == REQUEST_CODE_REST_TIMER) {
             cancelActiveRestNotification(context)
-            saveActiveRestState(context, endElapsedMs = 0L, workoutName = "", skipped = false)
         }
         if (!hasNotificationPermission(context)) return
 
@@ -365,7 +581,7 @@ object RestTimerNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
@@ -373,12 +589,16 @@ object RestTimerNotificationHelper {
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
-            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
             .setContentIntent(contentIntent)
-            .build()
+
+        if (silent) {
+            builder.setSilent(true)
+        } else {
+            builder.setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
+        }
 
         try {
-            NotificationManagerCompat.from(context).notify(notificationId, notification)
+            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
         } catch (_: SecurityException) {
         }
     }

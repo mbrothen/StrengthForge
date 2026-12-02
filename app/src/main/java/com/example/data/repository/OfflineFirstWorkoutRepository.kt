@@ -2,6 +2,8 @@ package com.example.data.repository
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.example.data.analytics.BarEquipment
+import com.example.data.analytics.BarEquipmentCatalog
 import com.example.data.analytics.WeightUnit
 import com.example.data.analytics.WorkoutAnalyticsHelper
 import com.example.data.local.AndroidConnectivityObserver
@@ -310,13 +312,13 @@ class OfflineFirstWorkoutRepository(
 
             if (dao.getExercisesSync(userId).isEmpty()) {
                 val starterExercises = listOf(
-                    ExerciseRecord(id = "bench_press", userId = userId, name = "Barbell Bench Press", category = "Chest", startingWeightLbs = 135.0, currentMaxWeightLbs = 135.0, historyCount = 0, isPrimary = true),
-                    ExerciseRecord(id = "overhead_press", userId = userId, name = "Overhead Press", category = "Shoulders", startingWeightLbs = 85.0, currentMaxWeightLbs = 85.0, historyCount = 0),
-                    ExerciseRecord(id = "barbell_squat", userId = userId, name = "Barbell Back Squat", category = "Legs", startingWeightLbs = 185.0, currentMaxWeightLbs = 185.0, historyCount = 0, isPrimary = true),
-                    ExerciseRecord(id = "barbell_deadlift", userId = userId, name = "Barbell Deadlift", category = "Back", startingWeightLbs = 205.0, currentMaxWeightLbs = 205.0, historyCount = 0, isPrimary = true),
-                    ExerciseRecord(id = "cable_row", userId = userId, name = "Seated Cable Row", category = "Back", startingWeightLbs = 110.0, currentMaxWeightLbs = 110.0, historyCount = 0),
-                    ExerciseRecord(id = "bicep_curl", userId = userId, name = "Dumbbell Bicep Curl", category = "Arms", startingWeightLbs = 25.0, currentMaxWeightLbs = 25.0, historyCount = 0),
-                    ExerciseRecord(id = "tricep_pushdown", userId = userId, name = "Tricep Rope Pushdown", category = "Arms", startingWeightLbs = 40.0, currentMaxWeightLbs = 40.0, historyCount = 0),
+                    ExerciseRecord(id = "bench_press", userId = userId, name = "Barbell Bench Press", category = "Chest", startingWeightLbs = 135.0, currentMaxWeightLbs = 135.0, historyCount = 0, isPrimary = true, equipmentId = BarEquipmentCatalog.ID_STANDARD_BAR, barWeightLbs = 45.0),
+                    ExerciseRecord(id = "overhead_press", userId = userId, name = "Overhead Press", category = "Shoulders", startingWeightLbs = 85.0, currentMaxWeightLbs = 85.0, historyCount = 0, equipmentId = BarEquipmentCatalog.ID_STANDARD_BAR, barWeightLbs = 45.0),
+                    ExerciseRecord(id = "barbell_squat", userId = userId, name = "Barbell Back Squat", category = "Legs", startingWeightLbs = 185.0, currentMaxWeightLbs = 185.0, historyCount = 0, isPrimary = true, equipmentId = BarEquipmentCatalog.ID_STANDARD_BAR, barWeightLbs = 45.0),
+                    ExerciseRecord(id = "barbell_deadlift", userId = userId, name = "Barbell Deadlift", category = "Back", startingWeightLbs = 205.0, currentMaxWeightLbs = 205.0, historyCount = 0, isPrimary = true, equipmentId = BarEquipmentCatalog.ID_STANDARD_BAR, barWeightLbs = 45.0),
+                    ExerciseRecord(id = "cable_row", userId = userId, name = "Seated Cable Row", category = "Back", startingWeightLbs = 110.0, currentMaxWeightLbs = 110.0, historyCount = 0, equipmentId = BarEquipmentCatalog.ID_NO_BAR, barWeightLbs = 0.0),
+                    ExerciseRecord(id = "bicep_curl", userId = userId, name = "Dumbbell Bicep Curl", category = "Arms", startingWeightLbs = 25.0, currentMaxWeightLbs = 25.0, historyCount = 0, equipmentId = BarEquipmentCatalog.ID_DUMBBELL_HANDLE, barWeightLbs = 5.0),
+                    ExerciseRecord(id = "tricep_pushdown", userId = userId, name = "Tricep Rope Pushdown", category = "Arms", startingWeightLbs = 40.0, currentMaxWeightLbs = 40.0, historyCount = 0, equipmentId = BarEquipmentCatalog.ID_NO_BAR, barWeightLbs = 0.0),
                     ExerciseRecord(id = "plank", userId = userId, name = "Plank", category = "Core", trackingType = ExerciseTrackingType.TIMED_HOLD.id, startingWeightLbs = 0.0, currentMaxWeightLbs = 0.0, defaultDurationSeconds = 60, startingDurationSeconds = 60, currentBestDurationSeconds = 60, historyCount = 0)
                 ).map { it.toEntity(overrideUserId = userId, pendingSync = false) }
                 dao.upsertExercises(starterExercises)
@@ -662,6 +664,8 @@ class OfflineFirstWorkoutRepository(
             put("primaryMusclesJson", LocalCacheJsonCodec.encodeStringList(resolved.primaryMuscles))
             put("secondaryMusclesJson", LocalCacheJsonCodec.encodeStringList(resolved.secondaryMuscles))
             put("notes", resolved.notes)
+            put("equipmentId", resolved.equipmentId)
+            resolved.barWeightLbs?.let { put("barWeightLbs", it) }
             put("lastLoggedDateMs", resolved.lastLoggedDate?.toDate()?.time ?: System.currentTimeMillis())
         }.toString()
 
@@ -884,6 +888,29 @@ class OfflineFirstWorkoutRepository(
                     opType = SyncOpType.SAVE_MEAL_PRESETS.name,
                     entityId = userId,
                     payloadJson = JSONObject().put("presetsJson", presetsJson).toString()
+                )
+            )
+        }
+        triggerAsyncSyncIfOnline(userId)
+    }
+
+    override suspend fun saveEquipmentPresets(userId: String, equipment: List<BarEquipment>) {
+        registerUser(userId)
+        val equipmentJson = LocalCacheJsonCodec.encodeEquipmentPresets(equipment)
+        db.withTransaction {
+            val profile = dao.getUserProfileSync(userId) ?: UserProfile(id = userId, userId = userId).toEntity(userId)
+            dao.upsertUserProfile(
+                profile.copy(
+                    equipmentPresetsJson = equipmentJson,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+            dao.enqueueSyncOp(
+                PendingSyncOpEntity(
+                    userId = userId,
+                    opType = SyncOpType.SAVE_EQUIPMENT_PRESETS.name,
+                    entityId = userId,
+                    payloadJson = JSONObject().put("equipmentJson", equipmentJson).toString()
                 )
             )
         }
@@ -1297,6 +1324,8 @@ class OfflineFirstWorkoutRepository(
                     primaryMuscles = LocalCacheJsonCodec.decodeStringList(json.optString("primaryMusclesJson")),
                     secondaryMuscles = LocalCacheJsonCodec.decodeStringList(json.optString("secondaryMusclesJson")),
                     notes = json.optString("notes"),
+                    equipmentId = json.optString("equipmentId"),
+                    barWeightLbs = if (json.has("barWeightLbs")) json.optDouble("barWeightLbs") else null,
                     lastLoggedDate = Timestamp(Date(lastMs))
                 )
                 remote.saveExercise(op.userId, record)
@@ -1351,6 +1380,12 @@ class OfflineFirstWorkoutRepository(
                 remote.saveMealPresets(
                     userId = op.userId,
                     presets = LocalCacheJsonCodec.decodeMealPresets(json.optString("presetsJson"))
+                )
+            }
+            SyncOpType.SAVE_EQUIPMENT_PRESETS -> {
+                remote.saveEquipmentPresets(
+                    userId = op.userId,
+                    equipment = LocalCacheJsonCodec.decodeEquipmentPresets(json.optString("equipmentJson"))
                 )
             }
             SyncOpType.UPDATE_MACRO_TARGETS -> {

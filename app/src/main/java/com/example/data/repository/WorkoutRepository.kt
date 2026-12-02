@@ -2,6 +2,8 @@ package com.example.data.repository
 
 import android.content.Context
 import com.example.R
+import com.example.data.analytics.BarEquipment
+import com.example.data.analytics.BarEquipmentCatalog
 import com.example.data.analytics.WeightUnit
 import com.example.data.analytics.WorkoutAnalyticsHelper
 import com.example.data.local.LocalSyncStatus
@@ -96,6 +98,7 @@ interface WorkoutDataRepository {
         meals: List<MealEntry> = emptyList()
     )
     suspend fun saveMealPresets(userId: String, presets: List<MealPreset>)
+    suspend fun saveEquipmentPresets(userId: String, equipment: List<BarEquipment>) {}
     suspend fun updateMacroTargets(
         userId: String,
         targetCalories: Int,
@@ -357,7 +360,7 @@ class WorkoutRepository(private val db: FirebaseFirestore) : RemoteWorkoutSyncTa
         val docRef = db.collection("users").document(userId).collection("exercises").document(exId)
         val tracking = exercise.resolvedTrackingType()
 
-        val map = mapOf(
+        val map = mutableMapOf<String, Any?>(
             "userId" to userId,
             "name" to exercise.name.trim(),
             "category" to exercise.category,
@@ -377,6 +380,8 @@ class WorkoutRepository(private val db: FirebaseFirestore) : RemoteWorkoutSyncTa
             "primaryMuscles" to exercise.primaryMuscles,
             "secondaryMuscles" to exercise.secondaryMuscles,
             "notes" to exercise.notes,
+            "equipmentId" to exercise.equipmentId,
+            "barWeightLbs" to exercise.barWeightLbs,
             "lastLoggedDate" to (exercise.lastLoggedDate ?: FieldValue.serverTimestamp())
         )
         docRef.set(map).await()
@@ -477,6 +482,8 @@ class WorkoutRepository(private val db: FirebaseFirestore) : RemoteWorkoutSyncTa
                 historyCount = 5,
                 isPrimary = true,
                 notes = "Spreadsheet cornerstone lift",
+                equipmentId = BarEquipmentCatalog.ID_STANDARD_BAR,
+                barWeightLbs = 45.0,
                 lastLoggedDate = Timestamp.now()
             ),
             ExerciseRecord(
@@ -491,6 +498,8 @@ class WorkoutRepository(private val db: FirebaseFirestore) : RemoteWorkoutSyncTa
                 historyCount = 0,
                 isPrimary = false,
                 notes = "Strict barbell press",
+                equipmentId = BarEquipmentCatalog.ID_STANDARD_BAR,
+                barWeightLbs = 45.0,
                 lastLoggedDate = Timestamp.now()
             ),
             ExerciseRecord(
@@ -505,6 +514,8 @@ class WorkoutRepository(private val db: FirebaseFirestore) : RemoteWorkoutSyncTa
                 historyCount = 0,
                 isPrimary = true,
                 notes = "Full depth below parallel",
+                equipmentId = BarEquipmentCatalog.ID_STANDARD_BAR,
+                barWeightLbs = 45.0,
                 lastLoggedDate = Timestamp.now()
             ),
             ExerciseRecord(
@@ -519,6 +530,8 @@ class WorkoutRepository(private val db: FirebaseFirestore) : RemoteWorkoutSyncTa
                 historyCount = 0,
                 isPrimary = true,
                 notes = "Conventional stance",
+                equipmentId = BarEquipmentCatalog.ID_STANDARD_BAR,
+                barWeightLbs = 45.0,
                 lastLoggedDate = Timestamp.now()
             ),
             ExerciseRecord(
@@ -533,6 +546,8 @@ class WorkoutRepository(private val db: FirebaseFirestore) : RemoteWorkoutSyncTa
                 historyCount = 0,
                 isPrimary = false,
                 notes = "30 degree incline",
+                equipmentId = BarEquipmentCatalog.ID_DUMBBELL_HANDLE,
+                barWeightLbs = 5.0,
                 lastLoggedDate = Timestamp.now()
             ),
             ExerciseRecord(
@@ -547,6 +562,8 @@ class WorkoutRepository(private val db: FirebaseFirestore) : RemoteWorkoutSyncTa
                 historyCount = 0,
                 isPrimary = false,
                 notes = "Neutral close grip",
+                equipmentId = BarEquipmentCatalog.ID_NO_BAR,
+                barWeightLbs = 0.0,
                 lastLoggedDate = Timestamp.now()
             ),
             ExerciseRecord(
@@ -561,6 +578,8 @@ class WorkoutRepository(private val db: FirebaseFirestore) : RemoteWorkoutSyncTa
                 historyCount = 0,
                 isPrimary = false,
                 notes = "Controlled eccentric",
+                equipmentId = BarEquipmentCatalog.ID_DUMBBELL_HANDLE,
+                barWeightLbs = 5.0,
                 lastLoggedDate = Timestamp.now()
             ),
             ExerciseRecord(
@@ -575,6 +594,8 @@ class WorkoutRepository(private val db: FirebaseFirestore) : RemoteWorkoutSyncTa
                 historyCount = 0,
                 isPrimary = false,
                 notes = "Flared rope lockout",
+                equipmentId = BarEquipmentCatalog.ID_NO_BAR,
+                barWeightLbs = 0.0,
                 lastLoggedDate = Timestamp.now()
             ),
             ExerciseRecord(
@@ -630,6 +651,8 @@ class WorkoutRepository(private val db: FirebaseFirestore) : RemoteWorkoutSyncTa
                 defaultReps = 15,
                 isPrimary = false,
                 notes = "Controlled core flexion with plate/dumbbell",
+                equipmentId = BarEquipmentCatalog.ID_NO_BAR,
+                barWeightLbs = 0.0,
                 lastLoggedDate = Timestamp.now()
             )
         )
@@ -1149,6 +1172,17 @@ class WorkoutRepository(private val db: FirebaseFirestore) : RemoteWorkoutSyncTa
         docRef.set(
             mapOf(
                 "mealPresets" to presets.map { it.toMap() },
+                "updatedAt" to FieldValue.serverTimestamp()
+            ),
+            com.google.firebase.firestore.SetOptions.merge()
+        ).await()
+    }
+
+    override suspend fun saveEquipmentPresets(userId: String, equipment: List<BarEquipment>) {
+        val docRef = db.collection("users").document(userId)
+        docRef.set(
+            mapOf(
+                "equipmentPresets" to equipment.map { it.toMap() },
                 "updatedAt" to FieldValue.serverTimestamp()
             ),
             com.google.firebase.firestore.SetOptions.merge()

@@ -33,6 +33,7 @@ data class CachedUserProfileEntity(
     val workoutReminderHour: Int,
     val workoutReminderMinute: Int,
     val mealPresetsJson: String,
+    val equipmentPresetsJson: String = "[]",
     val updatedAtMs: Long,
     val needsRemoteSeedCheck: Boolean = false
 )
@@ -108,6 +109,8 @@ data class CachedExerciseRecordEntity(
     val primaryMusclesJson: String,
     val secondaryMusclesJson: String,
     val notes: String,
+    val equipmentId: String = "",
+    val barWeightLbs: Double? = null,
     val lastLoggedDateMs: Long,
     val pendingSync: Boolean = false
 )
@@ -178,6 +181,7 @@ enum class SyncOpType {
     DELETE_BODYWEIGHT,
     UPDATE_NUTRITION,
     SAVE_MEAL_PRESETS,
+    SAVE_EQUIPMENT_PRESETS,
     UPDATE_MACRO_TARGETS,
     UPDATE_GOOGLE_SHEET_META,
     UPDATE_AUTO_SYNC_SHEETS,

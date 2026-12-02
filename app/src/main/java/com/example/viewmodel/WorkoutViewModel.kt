@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.analytics.BarEquipment
+import com.example.data.analytics.BarEquipmentCatalog
 import com.example.data.analytics.BodyweightAnalyticsHelper
 import com.example.data.analytics.BodyweightSummary
 import com.example.data.analytics.DashboardTimeframe
@@ -88,6 +90,8 @@ data class ActiveExerciseState(
     val exerciseName: String,
     val category: String,
     val trackingType: ExerciseTrackingType = ExerciseTrackingType.WEIGHTED,
+    val equipmentId: String = "",
+    val barWeightLbs: Double? = null,
     val sets: List<ExerciseSet> = listOf(
         ExerciseSet(setNumber = 1, weightLbs = 135.0, reps = 8, completed = false),
         ExerciseSet(setNumber = 2, weightLbs = 135.0, reps = 8, completed = false),
@@ -242,6 +246,13 @@ class WorkoutViewModel(
     val syncStatus: StateFlow<LocalSyncStatus> = repository.observeSyncStatus(currentUserId)
         .catch { emit(LocalSyncStatus()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, LocalSyncStatus())
+
+    val equipmentCatalog: StateFlow<List<BarEquipment>> = userProfile
+        .map { state ->
+            (state as? UiState.Success)?.data?.resolvedEquipmentCatalog()
+                ?: BarEquipmentCatalog.DEFAULT_EQUIPMENT
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BarEquipmentCatalog.DEFAULT_EQUIPMENT)
 
     val bodyweightSummary: StateFlow<BodyweightSummary> = combine(
         bodyweightLogs,
@@ -468,6 +479,7 @@ class WorkoutViewModel(
 
     private var restTimerJob: Job? = null
     private var restEndElapsedMs: Long = 0L
+    private var activeRestSessionId: Long = 0L
 
     fun setRestTimerDurationSeconds(seconds: Int) {
         _restTimerInitialDuration.value = seconds.coerceIn(5, 900)
@@ -721,6 +733,8 @@ class WorkoutViewModel(
                     exerciseName = ex.name,
                     category = ex.category,
                     trackingType = ex.resolvedTrackingType(),
+                    equipmentId = ex.equipmentId,
+                    barWeightLbs = ex.barWeightLbs,
                     sets = buildSetsForExercise(ex, completed = isPast)
                 )
             }
@@ -755,6 +769,8 @@ class WorkoutViewModel(
                 exerciseName = ex.name,
                 category = ex.category,
                 trackingType = ex.resolvedTrackingType(),
+                equipmentId = ex.equipmentId,
+                barWeightLbs = ex.barWeightLbs,
                 sets = buildSetsForExercise(ex, completed = isPast)
             )
         }
@@ -807,6 +823,8 @@ class WorkoutViewModel(
                     exerciseName = log.exerciseName,
                     category = log.category,
                     trackingType = resolvedTracking,
+                    equipmentId = catalogMatch?.equipmentId.orEmpty(),
+                    barWeightLbs = catalogMatch?.barWeightLbs,
                     sets = parsedSets
                 )
             }
@@ -849,6 +867,8 @@ class WorkoutViewModel(
                         exerciseId = bench?.id ?: "bench_press",
                         exerciseName = bench?.name ?: "Barbell Bench Press",
                         category = bench?.category ?: "Chest",
+                        equipmentId = bench?.equipmentId ?: BarEquipmentCatalog.ID_STANDARD_BAR,
+                        barWeightLbs = bench?.barWeightLbs ?: 45.0,
                         sets = bench?.let { buildSetsForExercise(it) } ?: listOf(
                             ExerciseSet(1, 150.0, 8, false),
                             ExerciseSet(2, 150.0, 8, false),
@@ -859,6 +879,8 @@ class WorkoutViewModel(
                         exerciseId = incline?.id ?: "incline_dumbbell_press",
                         exerciseName = incline?.name ?: "Incline Dumbbell Press",
                         category = incline?.category ?: "Chest",
+                        equipmentId = incline?.equipmentId ?: BarEquipmentCatalog.ID_DUMBBELL_HANDLE,
+                        barWeightLbs = incline?.barWeightLbs ?: 5.0,
                         sets = incline?.let { buildSetsForExercise(it) } ?: listOf(
                             ExerciseSet(1, 60.0, 8, false),
                             ExerciseSet(2, 60.0, 8, false),
@@ -869,6 +891,8 @@ class WorkoutViewModel(
                         exerciseId = tricep?.id ?: "tricep_pushdown",
                         exerciseName = tricep?.name ?: "Tricep Rope Pushdown",
                         category = tricep?.category ?: "Arms",
+                        equipmentId = tricep?.equipmentId ?: BarEquipmentCatalog.ID_NO_BAR,
+                        barWeightLbs = tricep?.barWeightLbs ?: 0.0,
                         sets = tricep?.let { buildSetsForExercise(it) } ?: listOf(
                             ExerciseSet(1, 52.5, 10, false),
                             ExerciseSet(2, 52.5, 10, false),
@@ -886,6 +910,8 @@ class WorkoutViewModel(
                         exerciseId = deadlift?.id ?: "barbell_deadlift",
                         exerciseName = deadlift?.name ?: "Barbell Deadlift",
                         category = deadlift?.category ?: "Back",
+                        equipmentId = deadlift?.equipmentId ?: BarEquipmentCatalog.ID_STANDARD_BAR,
+                        barWeightLbs = deadlift?.barWeightLbs ?: 45.0,
                         sets = deadlift?.let { buildSetsForExercise(it) } ?: listOf(
                             ExerciseSet(1, 245.0, 6, false),
                             ExerciseSet(2, 245.0, 6, false),
@@ -896,6 +922,8 @@ class WorkoutViewModel(
                         exerciseId = row?.id ?: "cable_row",
                         exerciseName = row?.name ?: "Seated Cable Row",
                         category = row?.category ?: "Back",
+                        equipmentId = row?.equipmentId ?: BarEquipmentCatalog.ID_NO_BAR,
+                        barWeightLbs = row?.barWeightLbs ?: 0.0,
                         sets = row?.let { buildSetsForExercise(it) } ?: listOf(
                             ExerciseSet(1, 130.0, 8, false),
                             ExerciseSet(2, 130.0, 8, false),
@@ -906,6 +934,8 @@ class WorkoutViewModel(
                         exerciseId = curl?.id ?: "bicep_curl",
                         exerciseName = curl?.name ?: "Dumbbell Bicep Curl",
                         category = curl?.category ?: "Arms",
+                        equipmentId = curl?.equipmentId ?: BarEquipmentCatalog.ID_DUMBBELL_HANDLE,
+                        barWeightLbs = curl?.barWeightLbs ?: 5.0,
                         sets = curl?.let { buildSetsForExercise(it) } ?: listOf(
                             ExerciseSet(1, 32.5, 10, false),
                             ExerciseSet(2, 32.5, 10, false),
@@ -921,6 +951,8 @@ class WorkoutViewModel(
                         exerciseId = squat?.id ?: "barbell_squat",
                         exerciseName = squat?.name ?: "Barbell Back Squat",
                         category = squat?.category ?: "Legs",
+                        equipmentId = squat?.equipmentId ?: BarEquipmentCatalog.ID_STANDARD_BAR,
+                        barWeightLbs = squat?.barWeightLbs ?: 45.0,
                         sets = squat?.let { buildSetsForExercise(it) } ?: listOf(
                             ExerciseSet(1, 215.0, 8, false),
                             ExerciseSet(2, 215.0, 8, false),
@@ -940,6 +972,8 @@ class WorkoutViewModel(
                 exerciseName = exercise.name,
                 category = exercise.category,
                 trackingType = exercise.resolvedTrackingType(),
+                equipmentId = exercise.equipmentId,
+                barWeightLbs = exercise.barWeightLbs,
                 sets = buildSetsForExercise(exercise, completed = false)
             )
         )
@@ -1040,6 +1074,15 @@ class WorkoutViewModel(
                     RestTimerNotificationAction.Skip -> {
                         cancelRestTimer()
                     }
+                    is RestTimerNotificationAction.Completed -> {
+                        if (action.sessionId == activeRestSessionId || activeRestSessionId == 0L) {
+                            restTimerJob?.cancel()
+                            restEndElapsedMs = 0L
+                            activeRestSessionId = 0L
+                            _isRestTimerRunning.value = false
+                            _restTimerRemainingSeconds.value = 0
+                        }
+                    }
                 }
             }
         }
@@ -1052,37 +1095,72 @@ class WorkoutViewModel(
         _isRestTimerRunning.value = true
 
         val ctx = appContext
+        val workoutLabel = _activeWorkoutName.value.ifBlank { "Workout" }
+        val completionBody = "Your ${clamped}s rest for $workoutLabel is done — time for your next set!"
         if (ctx != null) {
             restEndElapsedMs = SystemClock.elapsedRealtime() + clamped * 1000L
-            if (restNotificationsEnabled.value) {
-                val workoutLabel = _activeWorkoutName.value.ifBlank { "Workout" }
+            activeRestSessionId = if (restNotificationsEnabled.value) {
                 RestTimerNotificationHelper.scheduleRestAlarm(
                     context = ctx,
                     delaySeconds = clamped,
                     title = "Rest Complete",
-                    body = "Your ${clamped}s rest for $workoutLabel is done — time for your next set!",
+                    body = completionBody,
                     workoutName = workoutLabel,
                     showLockscreenControls = true
                 )
+            } else {
+                0L
             }
+        } else {
+            activeRestSessionId = 0L
         }
 
         restTimerJob?.cancel()
         restTimerJob = viewModelScope.launch {
-            while (_restTimerRemainingSeconds.value > 0) {
-                delay(1000)
-                _restTimerRemainingSeconds.value -= 1
+            if (ctx != null && restEndElapsedMs > 0L) {
+                while (true) {
+                    val remainingMs = restEndElapsedMs - SystemClock.elapsedRealtime()
+                    if (remainingMs <= 0L) break
+                    _restTimerRemainingSeconds.value = ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+                    delay(minOf(remainingMs, 500L).coerceAtLeast(1L))
+                }
+                val sessionId = activeRestSessionId
+                restEndElapsedMs = 0L
+                activeRestSessionId = 0L
+                _restTimerRemainingSeconds.value = 0
+                _isRestTimerRunning.value = false
+                val shouldEmitLocalAlert = if (sessionId > 0L) {
+                    RestTimerNotificationHelper.completeRestTimerIfPending(
+                        context = ctx,
+                        sessionId = sessionId,
+                        title = "Rest Complete",
+                        body = completionBody,
+                        postFinishedNotification = false,
+                        silentFinishedNotification = true
+                    )
+                } else {
+                    RestTimerNotificationHelper.cancelRestAlarm(ctx)
+                    true
+                }
+                if (shouldEmitLocalAlert) {
+                    _restTimerCompletedEvent.tryEmit(Unit)
+                }
+            } else {
+                while (_restTimerRemainingSeconds.value > 0) {
+                    delay(1000)
+                    _restTimerRemainingSeconds.value -= 1
+                }
+                restEndElapsedMs = 0L
+                _isRestTimerRunning.value = false
+                _restTimerCompletedEvent.tryEmit(Unit)
             }
-            restEndElapsedMs = 0L
-            appContext?.let { RestTimerNotificationHelper.cancelRestAlarm(it) }
-            _isRestTimerRunning.value = false
-            _restTimerCompletedEvent.tryEmit(Unit)
         }
     }
 
     fun cancelRestTimer() {
         restTimerJob?.cancel()
         restEndElapsedMs = 0L
+        activeRestSessionId = 0L
         appContext?.let { RestTimerNotificationHelper.cancelRestAlarm(it) }
         _isRestTimerRunning.value = false
         _restTimerRemainingSeconds.value = 0
@@ -1116,16 +1194,33 @@ class WorkoutViewModel(
         val persistedEnd = RestTimerNotificationHelper.readPersistedEndElapsedMs(ctx)
         if (persistedEnd > restEndElapsedMs) {
             restEndElapsedMs = persistedEnd
+            val persistedSession = RestTimerNotificationHelper.readActiveSessionId(ctx)
+            if (persistedSession > 0L) {
+                activeRestSessionId = persistedSession
+            }
         }
 
         val remainingMs = restEndElapsedMs - SystemClock.elapsedRealtime()
         if (remainingMs <= 0L) {
+            val sessionId = activeRestSessionId
             restTimerJob?.cancel()
             restEndElapsedMs = 0L
-            RestTimerNotificationHelper.cancelActiveRestNotification(ctx)
+            activeRestSessionId = 0L
             _isRestTimerRunning.value = false
             _restTimerRemainingSeconds.value = 0
-            if (!restNotificationsEnabled.value || !RestTimerNotificationHelper.hasNotificationPermission(ctx)) {
+
+            val shouldEmitLocalAlert = if (sessionId > 0L) {
+                RestTimerNotificationHelper.completeRestTimerIfPending(
+                    context = ctx,
+                    sessionId = sessionId,
+                    postFinishedNotification = false,
+                    silentFinishedNotification = true
+                )
+            } else {
+                RestTimerNotificationHelper.cancelActiveRestNotification(ctx)
+                !restNotificationsEnabled.value || !RestTimerNotificationHelper.hasNotificationPermission(ctx)
+            }
+            if (shouldEmitLocalAlert) {
                 _restTimerCompletedEvent.tryEmit(Unit)
             }
         } else {
@@ -1309,6 +1404,85 @@ class WorkoutViewModel(
         viewModelScope.launch {
             repository.deleteExercise(currentUserId, exerciseId)
             onDone()
+        }
+    }
+
+    // Equipment Database & Active Bar Assignment Methods
+    fun setActiveExerciseEquipment(
+        exerciseIndex: Int,
+        equipment: BarEquipment?,
+        customBarWeightDisplay: Double? = null,
+        unit: WeightUnit = weightUnit.value,
+        saveAsExerciseDefault: Boolean = false
+    ) {
+        val current = _activeExercises.value.toMutableList()
+        if (exerciseIndex !in current.indices) return
+        val activeEx = current[exerciseIndex]
+        val resolvedBarLbs = when {
+            equipment != null -> equipment.weightLbs
+            customBarWeightDisplay != null -> WeightUnitHelper.toLbs(customBarWeightDisplay.coerceAtLeast(0.0), unit)
+            else -> activeEx.barWeightLbs
+        }
+        val resolvedEqId = equipment?.id ?: ""
+        current[exerciseIndex] = activeEx.copy(
+            equipmentId = resolvedEqId,
+            barWeightLbs = resolvedBarLbs
+        )
+        _activeExercises.value = current
+
+        if (saveAsExerciseDefault) {
+            viewModelScope.launch {
+                val catalog = (exercises.value as? UiState.Success)?.data
+                    ?: repository.observeExerciseRecords(currentUserId).firstOrNull().orEmpty()
+                val match = catalog.firstOrNull { it.id == activeEx.exerciseId }
+                    ?: catalog.firstOrNull { it.name.equals(activeEx.exerciseName, ignoreCase = true) }
+                if (match != null) {
+                    repository.saveExercise(
+                        currentUserId,
+                        match.copy(
+                            equipmentId = resolvedEqId,
+                            barWeightLbs = resolvedBarLbs
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveEquipmentItem(item: BarEquipment, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            val cleanName = item.name.trim()
+            if (cleanName.isBlank()) return@launch
+            val itemId = item.id.ifBlank { "eq_${UUID.randomUUID().toString().take(8)}" }
+            val normalized = item.copy(
+                id = itemId,
+                name = cleanName,
+                shortLabel = item.shortLabel.trim().ifBlank { cleanName },
+                isDefault = itemId in BarEquipmentCatalog.DEFAULT_IDS
+            )
+            val currentCatalog = equipmentCatalog.value
+            val updatedList = BarEquipmentCatalog.mergeWithDefaults(
+                currentCatalog.filterNot { it.id == itemId } + normalized
+            )
+            repository.saveEquipmentPresets(currentUserId, updatedList)
+            onDone()
+        }
+    }
+
+    fun deleteOrResetEquipmentItem(equipmentId: String) {
+        viewModelScope.launch {
+            val currentCatalog = equipmentCatalog.value
+            val updated = if (equipmentId in BarEquipmentCatalog.DEFAULT_IDS) {
+                val factory = BarEquipmentCatalog.DEFAULT_EQUIPMENT.first { it.id == equipmentId }
+                BarEquipmentCatalog.mergeWithDefaults(
+                    currentCatalog.filterNot { it.id == equipmentId } + factory
+                )
+            } else {
+                BarEquipmentCatalog.mergeWithDefaults(
+                    currentCatalog.filterNot { it.id == equipmentId }
+                )
+            }
+            repository.saveEquipmentPresets(currentUserId, updated)
         }
     }
 

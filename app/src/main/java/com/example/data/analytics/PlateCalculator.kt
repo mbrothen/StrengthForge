@@ -26,6 +26,25 @@ data class PlateCalculationResult(
         } + " per side"
     }
 
+    fun formatSummaryForEquipment(equipment: BarEquipment?): String {
+        val unitSuffix = unit.shortLabel
+        if (barWeightLbs <= 0.0) {
+            if (targetWeightLbs <= 0.0 || platesPerSide.isEmpty()) return "No plates loaded"
+            return platesPerSide.joinToString(" + ") { pc ->
+                if (pc.countPerSide > 1) "${pc.countPerSide}×${formatPlate(pc.weightLbs)}" else formatPlate(pc.weightLbs)
+            } + " per side"
+        }
+        if (targetWeightLbs <= barWeightLbs || platesPerSide.isEmpty()) {
+            val noun = when (equipment?.category) {
+                EquipmentCategory.DUMBBELL -> "Empty handle"
+                EquipmentCategory.CURL_BAR -> "Empty curl bar"
+                else -> "Empty bar"
+            }
+            return "$noun (${formatPlate(barWeightLbs)} $unitSuffix)"
+        }
+        return formatPerSideSummary()
+    }
+
     companion object {
         fun formatPlate(w: Double): String {
             val rounded = round(w * 100.0) / 100.0

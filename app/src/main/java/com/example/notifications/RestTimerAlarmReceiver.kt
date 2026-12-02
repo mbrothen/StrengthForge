@@ -11,6 +11,11 @@ class RestTimerAlarmReceiver : BroadcastReceiver() {
             RestTimerNotificationHelper.REQUEST_CODE_REST_TIMER
         ) ?: RestTimerNotificationHelper.REQUEST_CODE_REST_TIMER
 
+        val sessionId = intent?.getLongExtra(
+            RestTimerNotificationHelper.EXTRA_SESSION_ID,
+            0L
+        ) ?: 0L
+
         val title = intent?.getStringExtra(RestTimerNotificationHelper.EXTRA_TITLE)
             ?.takeIf { it.isNotBlank() }
             ?: "Rest Complete"
@@ -19,11 +24,29 @@ class RestTimerAlarmReceiver : BroadcastReceiver() {
             ?.takeIf { it.isNotBlank() }
             ?: "Time to hit your next working set!"
 
-        RestTimerNotificationHelper.showTimerFinishedNotification(
-            context = context,
-            notificationId = notificationId,
-            title = title,
-            body = body
-        )
+        if (notificationId == RestTimerNotificationHelper.REQUEST_CODE_REST_TIMER) {
+            val claimed = RestTimerNotificationHelper.completeRestTimerIfPending(
+                context = context,
+                sessionId = sessionId,
+                title = title,
+                body = body,
+                postFinishedNotification = true,
+                silentFinishedNotification = true
+            )
+            if (claimed) {
+                val pendingResult = runCatching { goAsync() }.getOrNull()
+                RestTimerAlertPlayer.triggerRestEndAlertInBackground(context, pendingResult)
+            }
+        } else {
+            RestTimerNotificationHelper.showTimerFinishedNotification(
+                context = context,
+                notificationId = notificationId,
+                title = title,
+                body = body,
+                silent = true
+            )
+            val pendingResult = runCatching { goAsync() }.getOrNull()
+            RestTimerAlertPlayer.triggerRestEndAlertInBackground(context, pendingResult)
+        }
     }
 }

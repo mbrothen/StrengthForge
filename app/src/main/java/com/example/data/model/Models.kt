@@ -1,5 +1,7 @@
 package com.example.data.model
 
+import com.example.data.analytics.BarEquipment
+import com.example.data.analytics.BarEquipmentCatalog
 import com.example.data.analytics.WeightUnit
 import com.example.data.analytics.WeightUnitHelper
 import com.example.data.onboarding.FitnessGoal
@@ -39,11 +41,17 @@ data class UserProfile(
     val workoutReminderHour: Int = 18,
     val workoutReminderMinute: Int = 0,
     val mealPresets: List<Map<String, Any>> = emptyList(),
+    val equipmentPresets: List<Map<String, Any>> = emptyList(),
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun resolvedMealPresets(): List<MealPreset> {
         val parsed = mealPresets.mapNotNull { MealPreset.fromMap(it) }
         return parsed.ifEmpty { MealPreset.DEFAULT_PRESETS }
+    }
+
+    fun resolvedEquipmentCatalog(): List<BarEquipment> {
+        val parsed = equipmentPresets.mapNotNull { BarEquipment.fromMap(it) }
+        return BarEquipmentCatalog.mergeWithDefaults(parsed)
     }
 
     fun resolvedWeightUnit(): WeightUnit = WeightUnit.fromString(weightUnit)
@@ -159,9 +167,15 @@ data class ExerciseRecord(
     val primaryMuscles: List<String> = emptyList(),
     val secondaryMuscles: List<String> = emptyList(),
     val notes: String = "",
+    val equipmentId: String = "",
+    val barWeightLbs: Double? = null,
     @ServerTimestamp val lastLoggedDate: Timestamp? = null
 ) {
     fun resolvedTrackingType(): ExerciseTrackingType = ExerciseTrackingType.fromString(trackingType)
+
+    fun resolvedBarEquipment(
+        catalog: List<BarEquipment> = BarEquipmentCatalog.DEFAULT_EQUIPMENT
+    ): BarEquipment = BarEquipmentCatalog.resolveForExercise(this, catalog)
 
     fun matchesLog(log: WorkoutExerciseLog): Boolean {
         return (id.isNotBlank() && log.exerciseId == id) ||

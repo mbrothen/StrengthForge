@@ -7,6 +7,7 @@ import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.analytics.BodyweightAnalyticsHelper
 import com.example.data.analytics.WeightUnit
+import com.example.data.analytics.WorkoutAnalyticsHelper
 import com.example.data.model.BodyweightEntry
 import com.example.data.model.DailyNutrition
 import com.example.data.model.ExerciseRecord
@@ -412,5 +413,126 @@ class RetentionFeaturesTest {
         collectJob.cancel()
         unitJob.cancel()
         reminderJob.cancel()
+    }
+
+    @Test
+    fun `active rest notification sets timeoutAfter to prevent negative countdown and deduplicates completion`() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val shadowManager = Shadows.shadowOf(manager)
+
+        val sessionId = RestTimerNotificationHelper.scheduleRestAlarm(
+            context = app,
+            delaySeconds = 60,
+            workoutName = "Pull Day",
+            showLockscreenControls = true
+        )
+        assertTrue(sessionId > 0L)
+
+        val activeNotif = shadowManager.getNotification(RestTimerNotificationHelper.NOTIFICATION_ID_REST_ACTIVE)
+        assertNotNull(activeNotif)
+        assertTrue("Expected positive timeoutAfter on active countdown notification", activeNotif.timeoutAfter in 55_000L..61_000L)
+
+        // Old sessionId is superseded after +15s extend
+        RestTimerActionReceiver().onReceive(
+            app,
+            Intent(app, RestTimerActionReceiver::class.java).apply {
+                action = RestTimerNotificationHelper.ACTION_EXTEND_REST_15S
+            }
+        )
+        assertFalse(
+            RestTimerNotificationHelper.completeRestTimerIfPending(
+                context = app,
+                sessionId = sessionId,
+                postFinishedNotification = true
+            )
+        )
+
+        val latestSessionId = RestTimerNotificationHelper.readActiveSessionId(app)
+        assertTrue(latestSessionId > 0L && latestSessionId != sessionId)
+
+        // Completing the latest session succeeds once, removes countdown notification, and posts Rest Complete
+        assertTrue(
+            RestTimerNotificationHelper.completeRestTimerIfPending(
+                context = app,
+                sessionId = latestSessionId,
+                postFinishedNotification = true
+            )
+        )
+        assertNull(shadowManager.getNotification(RestTimerNotificationHelper.NOTIFICATION_ID_REST_ACTIVE))
+        assertNotNull(shadowManager.getNotification(RestTimerNotificationHelper.REQUEST_CODE_REST_TIMER))
+
+        // Duplicate completion call for the same session must be ignored (no double beep)
+        assertFalse(
+            RestTimerNotificationHelper.completeRestTimerIfPending(
+                context = app,
+                sessionId = latestSessionId,
+                postFinishedNotification = true
+            )
+        )
+    }
+
+    @Test
+    fun `weekly streak details computes current, longest, at-risk status, and 8-week timeline`() {
+        val nowCal = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 2, 12, 0, 0) // Wednesday
+            set(Calendar.MILLISECOND, 0)
+        }
+        val now = nowCal.time
+
+        fun weeksAgoSession(weeksAgo: Int, dayOffset: Int = 0, id: String, vol: Double = 5000.0): WorkoutSession {
+            val cal = (nowCal.clone() as Calendar).apply {
+                add(Calendar.DAY_OF_YEAR, -(weeksAgo * 7) + dayOffset)
+            }
+            return WorkoutSession(
+                id = id,
+                name = "Session $id",
+                totalVolumeLbs = vol,
+                createdAt = Timestamp(cal.time)
+            )
+        }
+
+        // Historical 3-week streak (weeks 10, 9, 8 ago), gap at week 7, then active 2-week streak (weeks 2, 1 ago), none yet this week
+        val sessions = listOf(
+            weeksAgoSession(weeksAgo = 10, id = "h1"),
+            weeksAgoSession(weeksAgo = 9, id = "h2"),
+            weeksAgoSession(weeksAgo = 8, id = "h3"),
+            weeksAgoSession(weeksAgo = 2, id = "c1"),
+            weeksAgoSession(weeksAgo = 1, dayOffset = 0, id = "c2a"),
+            weeksAgoSession(weeksAgo = 1, dayOffset = 1, id = "c2b")
+        )
+
+        val atRiskDetails = WorkoutAnalyticsHelper.computeWeeklyStreakDetails(
+            workouts = sessions,
+            now = now,
+            firstDayOfWeek = Weekday.MONDAY
+        )
+        assertEquals(2, atRiskDetails.currentStreakWeeks)
+        assertEquals(3, atRiskDetails.longestStreakWeeks)
+        assertEquals(0, atRiskDetails.thisWeekWorkoutsCount)
+        assertFalse(atRiskDetails.isCurrentWeekCompleted)
+        assertTrue(atRiskDetails.isStreakAtRisk)
+        assertEquals(5, atRiskDetails.daysRemainingInWeek) // Wed -> Sun = 5 days left (Wed, Thu, Fri, Sat, Sun)
+        assertEquals(5, atRiskDetails.totalActiveWeeks)
+        assertEquals(6, atRiskDetails.totalWorkoutsCount)
+        assertEquals(8, atRiskDetails.recentWeeks.size)
+        assertTrue(atRiskDetails.recentWeeks.last().isCurrentWeek)
+        assertEquals(0, atRiskDetails.recentWeeks.last().workoutCount)
+        assertEquals(2, atRiskDetails.recentWeeks[6].workoutCount)
+        assertTrue(atRiskDetails.recentWeeks[6].isActiveInStreak)
+
+        // Logging a workout today locks in this week and extends streak to 3
+        val lockedInDetails = WorkoutAnalyticsHelper.computeWeeklyStreakDetails(
+            workouts = sessions + weeksAgoSession(weeksAgo = 0, id = "today"),
+            now = now,
+            firstDayOfWeek = Weekday.MONDAY
+        )
+        assertEquals(3, lockedInDetails.currentStreakWeeks)
+        assertEquals(3, lockedInDetails.longestStreakWeeks)
+        assertEquals(1, lockedInDetails.thisWeekWorkoutsCount)
+        assertTrue(lockedInDetails.isCurrentWeekCompleted)
+        assertFalse(lockedInDetails.isStreakAtRisk)
+        assertTrue(lockedInDetails.recentWeeks.last().isActiveInStreak)
     }
 }

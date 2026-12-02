@@ -1,17 +1,7 @@
 package com.example.ui.tracker
 
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioFormat
-import android.media.AudioManager
-import android.media.AudioTrack
-import android.media.RingtoneManager
-import android.media.ToneGenerator
-import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
+import com.example.notifications.RestTimerAlertPlayer
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -32,9 +22,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -88,6 +80,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.analytics.BarEquipment
+import com.example.data.analytics.BarEquipmentCatalog
+import com.example.data.analytics.EquipmentCategory
 import com.example.data.analytics.ExerciseLastPerformance
 import com.example.data.analytics.PlateCalculator
 import com.example.data.analytics.PlateCalculationResult
@@ -98,6 +93,8 @@ import com.example.data.model.ExerciseRecord
 import com.example.data.model.ExerciseSet
 import com.example.data.model.ExerciseTrackingType
 import com.example.data.schedule.WorkoutScheduleHelper
+import com.example.ui.components.EquipmentDatabaseDialog
+import com.example.ui.components.ExerciseEquipmentPicker
 import com.example.ui.components.WorkoutCalendarDatePickerDialog
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.BackgroundDark
@@ -144,6 +141,7 @@ fun ActiveWorkoutScreen(
     val lastSessionMap by viewModel.lastSessionByExerciseId.collectAsState()
     val historicalBestMap by viewModel.historicalBestByExerciseId.collectAsState()
     val weightUnit by viewModel.weightUnit.collectAsState()
+    val equipmentCatalog by viewModel.equipmentCatalog.collectAsState()
 
     val editingWorkoutId by viewModel.editingWorkoutId.collectAsState()
     val editingWorkoutNotes by viewModel.editingWorkoutNotes.collectAsState()
@@ -161,7 +159,8 @@ fun ActiveWorkoutScreen(
     var showDatePickerDialog by remember { mutableStateOf(false) }
     var showRestDurationDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
-    var showPlateCalculatorForWeight by remember { mutableStateOf<Double?>(null) }
+    var plateCalculatorLaunch by remember { mutableStateOf<PlateCalculatorLaunchState?>(null) }
+    var showEquipmentDatabaseDialog by remember { mutableStateOf(false) }
     var workoutNotes by remember(editingWorkoutId) { mutableStateOf(editingWorkoutNotes) }
     var durationMinutesText by remember(editingWorkoutId, showFinishDialog) {
         mutableStateOf(maxOf(1, durationSeconds / 60).toString())
@@ -510,13 +509,32 @@ fun ActiveWorkoutScreen(
                             historicalBest = historicalBest
                         )
                     }
+                    val resolvedBar = remember(ex.equipmentId, ex.barWeightLbs, ex.exerciseName, ex.exerciseId, ex.trackingType, equipmentCatalog) {
+                        BarEquipmentCatalog.resolveForFields(
+                            equipmentId = ex.equipmentId,
+                            barWeightLbs = ex.barWeightLbs,
+                            exerciseName = ex.exerciseName,
+                            exerciseId = ex.exerciseId,
+                            trackingType = ex.trackingType,
+                            catalog = equipmentCatalog
+                        )
+                    }
                     ExerciseCard(
                         exercise = ex,
                         exerciseIndex = exIndex,
                         weightUnit = weightUnit,
+                        resolvedEquipment = resolvedBar,
                         lastPerformance = lastPerformance,
                         isNewPr = isNewPr,
-                        onOpenPlateCalculator = { w -> showPlateCalculatorForWeight = w },
+                        onOpenPlateCalculator = { w ->
+                            plateCalculatorLaunch = PlateCalculatorLaunchState(
+                                exerciseIndex = exIndex,
+                                exerciseName = ex.exerciseName,
+                                initialWeightLbs = w,
+                                equipmentId = resolvedBar.id,
+                                barWeightLbs = resolvedBar.weightLbs
+                            )
+                        },
                         onHoldTimerStart = { dur -> viewModel.notifyHoldTimerStarted(dur, ex.exerciseName) },
                         onHoldTimerCancel = { viewModel.notifyHoldTimerCancelled() },
                         onAddSet = { viewModel.addSet(exIndex) },
@@ -889,22 +907,63 @@ fun ActiveWorkoutScreen(
         )
     }
 
-    showPlateCalculatorForWeight?.let { initialWeight ->
+    plateCalculatorLaunch?.let { launchState ->
         PlateCalculatorDialog(
-            initialWeightLbs = initialWeight,
+            initialWeightLbs = launchState.initialWeightLbs,
             weightUnit = weightUnit,
-            onDismiss = { showPlateCalculatorForWeight = null }
+            exerciseName = launchState.exerciseName,
+            equipmentCatalog = equipmentCatalog,
+            initialEquipmentId = launchState.equipmentId,
+            initialBarWeightLbs = launchState.barWeightLbs,
+            onApplyBarToWorkout = { selectedEq, customWeightDisplay, unit, saveAsDefault ->
+                viewModel.setActiveExerciseEquipment(
+                    exerciseIndex = launchState.exerciseIndex,
+                    equipment = selectedEq,
+                    customBarWeightDisplay = customWeightDisplay,
+                    unit = unit,
+                    saveAsExerciseDefault = saveAsDefault
+                )
+            },
+            onOpenEquipmentDatabase = { showEquipmentDatabaseDialog = true },
+            onDismiss = { plateCalculatorLaunch = null }
+        )
+    }
+
+    if (showEquipmentDatabaseDialog) {
+        EquipmentDatabaseDialog(
+            equipmentCatalog = equipmentCatalog,
+            weightUnit = weightUnit,
+            selectedEquipmentId = plateCalculatorLaunch?.equipmentId,
+            onSelectEquipment = if (plateCalculatorLaunch != null) {
+                { chosen ->
+                    plateCalculatorLaunch = plateCalculatorLaunch?.copy(
+                        equipmentId = chosen.id,
+                        barWeightLbs = chosen.weightLbs
+                    )
+                    showEquipmentDatabaseDialog = false
+                }
+            } else null,
+            onSaveEquipment = { item -> viewModel.saveEquipmentItem(item) },
+            onDeleteOrResetEquipment = { eqId -> viewModel.deleteOrResetEquipmentItem(eqId) },
+            onDismiss = { showEquipmentDatabaseDialog = false }
         )
     }
 }
 
-
+data class PlateCalculatorLaunchState(
+    val exerciseIndex: Int,
+    val exerciseName: String,
+    val initialWeightLbs: Double,
+    val equipmentId: String,
+    val barWeightLbs: Double?
+)
 
 @Composable
 fun ExerciseCard(
     exercise: ActiveExerciseState,
     exerciseIndex: Int,
     weightUnit: WeightUnit = WeightUnit.LBS,
+    resolvedEquipment: BarEquipment? = null,
     lastPerformance: ExerciseLastPerformance? = null,
     isNewPr: Boolean = false,
     onOpenPlateCalculator: (Double) -> Unit = {},
@@ -989,6 +1048,27 @@ fun ExerciseCard(
                             ) {
                                 Text(
                                     text = trackingType.shortLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ElectricTeal,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        } else if (resolvedEquipment != null) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            val targetForBadge = exercise.sets.firstOrNull { !it.completed }?.weightLbs
+                                ?: exercise.sets.maxOfOrNull { it.weightLbs }
+                                ?: 135.0
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(ElectricTeal.copy(alpha = 0.14f))
+                                    .clickable { onOpenPlateCalculator(targetForBadge) }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .testTag("exercise_bar_badge_${exercise.exerciseId}")
+                            ) {
+                                Text(
+                                    text = resolvedEquipment.compactBadgeLabel(weightUnit),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = ElectricTeal,
                                     fontSize = 10.sp,
@@ -1432,13 +1512,47 @@ fun SetRow(
 fun PlateCalculatorDialog(
     initialWeightLbs: Double,
     weightUnit: WeightUnit = WeightUnit.LBS,
+    exerciseName: String? = null,
+    equipmentCatalog: List<BarEquipment> = BarEquipmentCatalog.DEFAULT_EQUIPMENT,
+    initialEquipmentId: String = BarEquipmentCatalog.ID_STANDARD_BAR,
+    initialBarWeightLbs: Double? = null,
+    onApplyBarToWorkout: ((BarEquipment?, Double?, WeightUnit, Boolean) -> Unit)? = null,
+    onOpenEquipmentDatabase: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var selectedUnit by remember(weightUnit) { mutableStateOf(weightUnit) }
     var weightText by remember(initialWeightLbs, weightUnit) {
         mutableStateOf(PlateCalculationResult.formatPlate(WeightUnitHelper.fromLbs(initialWeightLbs, weightUnit)))
     }
-    var selectedBarWeight by remember(weightUnit) { mutableStateOf(weightUnit.defaultBarWeight) }
+    var selectedEquipmentId by remember(initialEquipmentId, equipmentCatalog) {
+        val matched = equipmentCatalog.firstOrNull { it.id == initialEquipmentId }
+        mutableStateOf(matched?.id ?: "")
+    }
+    var customBarWeightLbs by remember(initialEquipmentId, initialBarWeightLbs) {
+        mutableStateOf(initialBarWeightLbs)
+    }
+
+    val selectedEquipment = remember(selectedEquipmentId, equipmentCatalog) {
+        equipmentCatalog.firstOrNull { it.id == selectedEquipmentId }
+    }
+    val selectedBarWeight = remember(selectedEquipment, customBarWeightLbs, selectedUnit) {
+        when {
+            selectedEquipment != null -> selectedEquipment.weightForUnit(selectedUnit)
+            customBarWeightLbs != null -> WeightUnitHelper.fromLbs(customBarWeightLbs!!, selectedUnit)
+            else -> selectedUnit.defaultBarWeight
+        }
+    }
+
+    val barChangedFromInitial = remember(selectedEquipmentId, selectedBarWeight, initialEquipmentId, initialBarWeightLbs, selectedUnit) {
+        val initialDisplay = initialBarWeightLbs?.let { WeightUnitHelper.fromLbs(it, selectedUnit) }
+            ?: equipmentCatalog.firstOrNull { it.id == initialEquipmentId }?.weightForUnit(selectedUnit)
+            ?: selectedUnit.defaultBarWeight
+        selectedEquipmentId != initialEquipmentId || abs(selectedBarWeight - initialDisplay) > 0.05
+    }
+    var saveBarToExerciseDefault by remember(barChangedFromInitial) {
+        mutableStateOf(barChangedFromInitial)
+    }
+
     val targetWeight = weightText.toDoubleOrNull() ?: WeightUnitHelper.fromLbs(initialWeightLbs, selectedUnit)
     val result = remember(targetWeight, selectedBarWeight, selectedUnit) {
         PlateCalculator.calculatePlatesForUnit(
@@ -1449,7 +1563,6 @@ fun PlateCalculatorDialog(
     }
     val step = selectedUnit.incrementStep
     val stepLabel = PlateCalculationResult.formatPlate(step)
-    val availableBars = remember(selectedUnit) { PlateCalculator.availableBarsForUnit(selectedUnit) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1459,11 +1572,25 @@ fun PlateCalculatorDialog(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.FitnessCenter, contentDescription = null, tint = AmberGold)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Barbell Plate Calculator", color = Color.White, fontWeight = FontWeight.Bold)
+                Column {
+                    Text("Plate Calculator", color = Color.White, fontWeight = FontWeight.Bold)
+                    if (!exerciseName.isNullOrBlank()) {
+                        Text(
+                            text = "For $exerciseName",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ElectricTeal,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
         },
         text = {
-            Column {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1477,7 +1604,6 @@ fun PlateCalculatorDialog(
                                     val lbsEquivalent = WeightUnitHelper.toLbs(targetWeight, selectedUnit)
                                     val convertedTarget = WeightUnitHelper.fromLbs(lbsEquivalent, unit)
                                     selectedUnit = unit
-                                    selectedBarWeight = unit.defaultBarWeight
                                     weightText = PlateCalculationResult.formatPlate(convertedTarget)
                                 }
                             },
@@ -1550,40 +1676,23 @@ fun PlateCalculatorDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-                Text("Barbell Weight:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    availableBars.forEach { barOpt ->
-                        val isSel = abs(selectedBarWeight - barOpt) < 0.05
-                        FilterChip(
-                            selected = isSel,
-                            onClick = { selectedBarWeight = barOpt },
-                            label = {
-                                Text(
-                                    text = if (barOpt == 0.0) {
-                                        "No Bar"
-                                    } else if (selectedUnit == WeightUnit.KG) {
-                                        "${PlateCalculationResult.formatPlate(barOpt)}kg"
-                                    } else {
-                                        "${barOpt.toInt()}#"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ElectricTeal,
-                                selectedLabelColor = Color.Black,
-                                containerColor = Color(0xFF1E293B),
-                                labelColor = TextSecondary
-                            )
-                        )
-                    }
-                }
+                Spacer(modifier = Modifier.height(12.dp))
+
+                ExerciseEquipmentPicker(
+                    equipmentCatalog = equipmentCatalog,
+                    selectedEquipmentId = selectedEquipmentId,
+                    customBarWeightLbs = customBarWeightLbs,
+                    weightUnit = selectedUnit,
+                    onSelectEquipment = { eq ->
+                        selectedEquipmentId = eq.id
+                        customBarWeightLbs = eq.weightLbs
+                    },
+                    onCustomBarWeightLbsChange = { customLbs ->
+                        selectedEquipmentId = ""
+                        customBarWeightLbs = customLbs
+                    },
+                    onManageEquipmentClick = onOpenEquipmentDatabase
+                )
 
                 Spacer(modifier = Modifier.height(12.dp))
                 Box(
@@ -1596,18 +1705,34 @@ fun PlateCalculatorDialog(
                 ) {
                     Column {
                         Text(
-                            text = "LOAD PER SIDE",
+                            text = if (selectedEquipment?.category == EquipmentCategory.DUMBBELL) {
+                                "LOAD PER SIDE OF HANDLE"
+                            } else {
+                                "LOAD PER SIDE"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = ElectricTeal,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = result.formatPerSideSummary(),
+                            text = result.formatSummaryForEquipment(selectedEquipment),
                             style = MaterialTheme.typography.titleMedium,
                             color = AmberGold,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.testTag("plate_calc_summary_text")
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = buildString {
+                                val eqLabel = selectedEquipment?.name ?: "Custom Bar"
+                                append("$eqLabel: ${PlateCalculationResult.formatPlate(selectedBarWeight)} ${selectedUnit.shortLabel}")
+                                if (selectedEquipment?.category == EquipmentCategory.DUMBBELL) {
+                                    append(" (single dumbbell)")
+                                }
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
                         )
                         if (result.remainderLbs > 0.1) {
                             Spacer(modifier = Modifier.height(4.dp))
@@ -1619,14 +1744,55 @@ fun PlateCalculatorDialog(
                         }
                     }
                 }
+
+                if (onApplyBarToWorkout != null && !exerciseName.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { saveBarToExerciseDefault = !saveBarToExerciseDefault }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = saveBarToExerciseDefault,
+                            onCheckedChange = { saveBarToExerciseDefault = it },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = ElectricTeal,
+                                checkmarkColor = Color.Black
+                            )
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Save as default bar for $exerciseName",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black)
+                onClick = {
+                    if (onApplyBarToWorkout != null && (barChangedFromInitial || saveBarToExerciseDefault)) {
+                        onApplyBarToWorkout(
+                            selectedEquipment,
+                            if (selectedEquipment == null) selectedBarWeight else null,
+                            selectedUnit,
+                            saveBarToExerciseDefault
+                        )
+                    }
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color.Black),
+                modifier = Modifier.testTag("plate_calc_done_button")
             ) {
-                Text("Done", fontWeight = FontWeight.Bold)
+                Text(
+                    text = if (onApplyBarToWorkout != null && barChangedFromInitial) "Apply Bar" else "Done",
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     )
@@ -1703,161 +1869,9 @@ fun RestTimerCard(
 }
 
 internal suspend fun triggerRestEndAlert(context: Context) {
-    triggerVibration(context)
-    withContext(Dispatchers.IO) {
-        val played = playSynthesizedBeep(context)
-        if (!played) {
-            playToneGeneratorFallback(context)
-        }
-    }
-}
-
-private suspend fun playSynthesizedBeep(context: Context): Boolean {
-    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    val mediaVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1
-    val usage = if (mediaVol > 0) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_ALARM
-
-    val sampleRate = 44100
-    val samples = generateDualBeepPcm(sampleRate)
-    val bufferBytes = samples.size * 2
-
-    val attributes = AudioAttributes.Builder()
-        .setUsage(usage)
-        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-        .build()
-    val format = AudioFormat.Builder()
-        .setSampleRate(sampleRate)
-        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-        .build()
-
-    var focusRequest: AudioFocusRequest? = null
-    if (audioManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-            .setAudioAttributes(attributes)
-            .build()
-        try {
-            audioManager.requestAudioFocus(focusRequest)
-        } catch (_: Exception) {}
-    } else if (audioManager != null) {
-        @Suppress("DEPRECATION")
-        try {
-            audioManager.requestAudioFocus(
-                null,
-                if (usage == AudioAttributes.USAGE_MEDIA) AudioManager.STREAM_MUSIC else AudioManager.STREAM_ALARM,
-                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
-            )
-        } catch (_: Exception) {}
-    }
-
-    var track: AudioTrack? = null
-    return try {
-        track = AudioTrack(
-            attributes,
-            format,
-            bufferBytes,
-            AudioTrack.MODE_STATIC,
-            AudioManager.AUDIO_SESSION_ID_GENERATE
-        )
-        if (track.state != AudioTrack.STATE_INITIALIZED) {
-            return false
-        }
-        val written = track.write(samples, 0, samples.size)
-        if (written <= 0) {
-            return false
-        }
-        track.play()
-        kotlinx.coroutines.delay(650)
-        true
-    } catch (_: Exception) {
-        false
-    } finally {
-        try {
-            track?.stop()
-        } catch (_: Exception) {}
-        try {
-            track?.release()
-        } catch (_: Exception) {}
-        if (audioManager != null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
-                try {
-                    audioManager.abandonAudioFocusRequest(focusRequest)
-                } catch (_: Exception) {}
-            } else {
-                @Suppress("DEPRECATION")
-                try {
-                    audioManager.abandonAudioFocus(null)
-                } catch (_: Exception) {}
-            }
-        }
-    }
+    RestTimerAlertPlayer.triggerRestEndAlert(context)
 }
 
 internal fun generateDualBeepPcm(sampleRate: Int = 44100): ShortArray {
-    val beep1Ms = 180
-    val gapMs = 80
-    val beep2Ms = 280
-    val totalMs = beep1Ms + gapMs + beep2Ms
-    val totalSamples = (sampleRate * totalMs) / 1000
-    val samples = ShortArray(totalSamples)
-
-    val beep1Samples = (sampleRate * beep1Ms) / 1000
-    val gapSamples = (sampleRate * gapMs) / 1000
-    val beep2Start = beep1Samples + gapSamples
-    val beep2Samples = totalSamples - beep2Start
-    val fadeSamples = (sampleRate * 12) / 1000 // 12ms anti-click envelope
-
-    fun writeTone(startIdx: Int, count: Int, freqHz: Double) {
-        for (i in 0 until count) {
-            val env = when {
-                i < fadeSamples -> i.toDouble() / fadeSamples
-                i > count - fadeSamples -> (count - i).toDouble() / fadeSamples
-                else -> 1.0
-            }.coerceIn(0.0, 1.0)
-            val angle = 2.0 * PI * freqHz * i / sampleRate
-            val amplitude = sin(angle) * env * 0.85 * Short.MAX_VALUE
-            samples[startIdx + i] = amplitude.roundToInt().toShort()
-        }
-    }
-
-    writeTone(0, beep1Samples, 880.0)
-    writeTone(beep2Start, beep2Samples, 1174.66)
-    return samples
-}
-
-private suspend fun playToneGeneratorFallback(context: Context) {
-    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    val mediaVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1
-    val stream = if (mediaVol > 0) AudioManager.STREAM_MUSIC else AudioManager.STREAM_ALARM
-    try {
-        val toneGen = ToneGenerator(stream, 100)
-        try {
-            toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 350)
-            kotlinx.coroutines.delay(420)
-            toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 250)
-            kotlinx.coroutines.delay(300)
-        } finally {
-            toneGen.release()
-        }
-    } catch (_: Exception) {
-        try {
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            RingtoneManager.getRingtone(context, uri)?.play()
-        } catch (_: Exception) {}
-    }
-}
-
-private fun triggerVibration(context: Context) {
-    try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val vibratorManager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-            vibratorManager?.defaultVibrator?.vibrate(VibrationEffect.createOneShot(500, VibrationEffect.DEFAULT_AMPLITUDE))
-        } else {
-            @Suppress("DEPRECATION")
-            val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-            @Suppress("DEPRECATION")
-            vibrator?.vibrate(500)
-        }
-    } catch (_: Exception) {}
+    return RestTimerAlertPlayer.generateDualBeepPcm(sampleRate)
 }
