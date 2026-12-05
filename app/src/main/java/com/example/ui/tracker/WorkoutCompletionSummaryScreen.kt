@@ -7,9 +7,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.analytics.ExerciseLiftDelta
@@ -219,9 +222,11 @@ fun WorkoutCompletionSummaryScreen(
                 }
             }
 
-            // Core Session Metrics (2x2 Grid)
+            // Core Session Metrics (2x2 Grid - uniform height across rows & columns)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 val volDeltaLabel = buildVolumeDeltaLabel(summary, weightUnit)
@@ -234,6 +239,7 @@ fun WorkoutCompletionSummaryScreen(
                     subtitleColor = volDeltaLabel.second,
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .testTag("summary_total_volume_tile")
                 )
 
@@ -249,12 +255,15 @@ fun WorkoutCompletionSummaryScreen(
                     subtitleColor = TextSecondary,
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .testTag("summary_calories_burned_tile")
                 )
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 SummaryMetricTile(
@@ -265,7 +274,9 @@ fun WorkoutCompletionSummaryScreen(
                     subtitle = if (summary.totalReps > 0) "${summary.totalReps} total reps · ${summary.liftDeltas.size} lifts"
                     else "${summary.liftDeltas.size} exercises logged",
                     subtitleColor = TextSecondary,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
                 )
 
                 SummaryMetricTile(
@@ -276,7 +287,9 @@ fun WorkoutCompletionSummaryScreen(
                     else "${maxOf(1, weeklyStreak)} Wk Streak",
                     subtitle = if (summary.prCount > 0) "${maxOf(1, weeklyStreak)} Wk Streak active" else "Momentum locked in",
                     subtitleColor = GainGreen,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
                 )
             }
 
@@ -472,41 +485,54 @@ private fun SummaryMetricTile(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier,
+        modifier = modifier.defaultMinSize(minHeight = 124.dp),
         shape = RoundedCornerShape(16.dp),
         color = SurfaceCard,
         border = BorderStroke(1.dp, SurfaceCardBorder)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
+                    text = value,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleLarge,
-                color = TextPrimary,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelSmall,
                 color = subtitleColor,
-                fontSize = 11.sp
+                fontSize = 11.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

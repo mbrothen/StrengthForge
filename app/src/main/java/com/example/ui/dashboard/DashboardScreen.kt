@@ -868,25 +868,51 @@ fun DashboardScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            workouts.take(5).forEachIndexed { index, workout ->
-                val logsForWorkout = remember(allLogs, workout.id) {
-                    allLogs.filter { it.workoutId == workout.id }
-                }
-                RecentWorkoutDetailCard(
-                    workout = workout,
-                    workoutLogs = logsForWorkout,
-                    exercisesCatalog = exercises,
-                    weightUnit = weightUnit,
-                    isLatest = index == 0,
-                    onEdit = { workoutToEdit = workout },
-                    onShare = { viewModel.prepareWorkoutSocialShare(workout) },
-                    onDelete = { workoutToDelete = workout },
-                    onRepeat = {
-                        viewModel.startWorkout(workout.name)
-                        onNavigateToWorkout()
+            if (workouts.isEmpty()) {
+                OutlinedCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dashboard_empty_workouts_card"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.outlinedCardColors(containerColor = SurfaceCard),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, SurfaceCardBorder)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "No workouts logged yet",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Start a routine above or log a session to build your workout history, PRs, and weekly streak.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
                     }
-                )
-                Spacer(modifier = Modifier.height(10.dp))
+                }
+            } else {
+                workouts.take(5).forEachIndexed { index, workout ->
+                    val logsForWorkout = remember(allLogs, workout.id) {
+                        allLogs.filter { it.workoutId == workout.id }
+                    }
+                    RecentWorkoutDetailCard(
+                        workout = workout,
+                        workoutLogs = logsForWorkout,
+                        exercisesCatalog = exercises,
+                        weightUnit = weightUnit,
+                        isLatest = index == 0,
+                        onEdit = { workoutToEdit = workout },
+                        onShare = { viewModel.prepareWorkoutSocialShare(workout) },
+                        onDelete = { workoutToDelete = workout },
+                        onRepeat = {
+                            viewModel.startWorkout(workout.name)
+                            onNavigateToWorkout()
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
             }
         }
 
@@ -976,12 +1002,14 @@ fun DashboardScreen(
 
                 // Macro mini pills
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    MacroMiniBadge("Protein", "${pLogged}g / ${profile.proteinGrams}g", AmberGold, Modifier.weight(1f))
-                    MacroMiniBadge("Carbs", "${cLogged}g / ${profile.carbsGrams}g", CyanAccent, Modifier.weight(1f))
-                    MacroMiniBadge("Fats", "${fLogged}g / ${profile.fatsGrams}g", Color(0xFFA855F7), Modifier.weight(1f))
+                    MacroMiniBadge("Protein", "${pLogged}g / ${profile.proteinGrams}g", AmberGold, Modifier.weight(1f).fillMaxHeight())
+                    MacroMiniBadge("Carbs", "${cLogged}g / ${profile.carbsGrams}g", CyanAccent, Modifier.weight(1f).fillMaxHeight())
+                    MacroMiniBadge("Fats", "${fLogged}g / ${profile.fatsGrams}g", Color(0xFFA855F7), Modifier.weight(1f).fillMaxHeight())
                 }
 
                 bodyweightSummary.sevenDayAvgLbs?.let { avgLbs ->
@@ -1913,23 +1941,28 @@ fun MacroMiniBadge(
 ) {
     Box(
         modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(Color(0xFF0B0F17))
             .padding(8.dp)
     ) {
-        Column {
+        Column(verticalArrangement = Arrangement.SpaceBetween) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = color,
                 fontWeight = FontWeight.Bold,
-                fontSize = 10.sp
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = value,
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

@@ -95,7 +95,7 @@ fun WorkoutSocialShareHostDialog(viewModel: WorkoutViewModel) {
             var editableCaption by remember(state.imageFile.absolutePath, state.caption) {
                 mutableStateOf(state.caption)
             }
-            val previewBitmap = remember(state.imageFile.absolutePath) {
+            val previewBitmap = remember(state.imageFile.absolutePath, state.caption) {
                 BitmapFactory.decodeFile(state.imageFile.absolutePath)?.asImageBitmap()
             }
 

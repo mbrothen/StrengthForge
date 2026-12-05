@@ -506,7 +506,8 @@ fun ActiveWorkoutScreen(
                         WorkoutAnalyticsHelper.isNewPersonalRecord(
                             sets = ex.sets,
                             trackingType = ex.trackingType,
-                            historicalBest = historicalBest
+                            historicalBest = historicalBest,
+                            requireCompletedSets = true
                         )
                     }
                     val resolvedBar = remember(ex.equipmentId, ex.barWeightLbs, ex.exerciseName, ex.exerciseId, ex.trackingType, equipmentCatalog) {

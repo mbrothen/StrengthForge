@@ -181,7 +181,11 @@ object WorkoutShareCardGenerator {
         canvas.drawText("STRENGTHFORGE", 84f, 118f, brandPaint)
 
         // Streak badge on top right
-        val streakText = "${maxOf(1, profile.currentWeeklyStreak)} WK STREAK"
+        val streakText = if (profile.currentWeeklyStreak > 0) {
+            "${profile.currentWeeklyStreak} WK STREAK"
+        } else {
+            "STRENGTH LOG"
+        }
         val streakBox = RectF(772f, 80f, 996f, 132f)
         val streakBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#2E1705")
@@ -852,7 +856,11 @@ object WorkoutShareCardGenerator {
         }
         canvas.drawText("STRENGTHFORGE", 84f, 118f, brandPaint)
 
-        val streakText = "${maxOf(1, streakWeeks)} WK STREAK"
+        val streakText = if (streakWeeks > 0) {
+            "$streakWeeks WK STREAK"
+        } else {
+            "STRENGTH LOG"
+        }
         val streakBox = RectF(772f, 80f, 996f, 132f)
         val streakBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#2E1705") }
         val streakStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {

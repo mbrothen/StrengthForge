@@ -1949,6 +1949,18 @@ class WorkoutViewModel(
                 val profile = (userProfile.value as? UiState.Success)?.data
                     ?: repository.observeUserProfile(currentUserId).firstOrNull()
                     ?: UserProfile(userId = currentUserId)
+                val workoutList = (workouts.value as? UiState.Success)?.data
+                    ?: repository.observeWorkouts(currentUserId).firstOrNull()
+                    ?: emptyList()
+                val workoutsForStats = if (workoutList.any { it.id == workout.id }) {
+                    workoutList
+                } else {
+                    workoutList + workout
+                }
+                val effectiveProfile = WorkoutAnalyticsHelper.resolveProfileWithLiveStats(
+                    profile = profile,
+                    workouts = workoutsForStats
+                )
                 val logList = (logs.value as? UiState.Success)?.data
                     ?: repository.observeLogs(currentUserId).firstOrNull()
                     ?: emptyList()
@@ -1956,7 +1968,7 @@ class WorkoutViewModel(
                 val caption = WorkoutShareCardGenerator.buildShareCaption(
                     workout = workout,
                     logs = logList,
-                    profile = profile
+                    profile = effectiveProfile
                 )
 
                 val imageFile = withContext(Dispatchers.IO) {
@@ -1971,7 +1983,7 @@ class WorkoutViewModel(
                         outputFile = file,
                         workout = workout,
                         logs = logList,
-                        profile = profile
+                        profile = effectiveProfile
                     )
                 }
 
@@ -2002,6 +2014,10 @@ class WorkoutViewModel(
                 val workoutList = (workouts.value as? UiState.Success)?.data
                     ?: repository.observeWorkouts(currentUserId).firstOrNull()
                     ?: emptyList()
+                val effectiveProfile = WorkoutAnalyticsHelper.resolveProfileWithLiveStats(
+                    profile = profile,
+                    workouts = workoutList
+                )
                 val logList = (logs.value as? UiState.Success)?.data
                     ?: repository.observeLogs(currentUserId).firstOrNull()
                     ?: emptyList()
@@ -2016,17 +2032,17 @@ class WorkoutViewModel(
                 val metrics = WorkoutAnalyticsHelper.computeDashboardMetrics(
                     allWorkouts = workoutList,
                     timeframe = timeframe,
-                    profile = profile,
+                    profile = effectiveProfile,
                     completedExercises = performedPrs.map { it.exercise.copy(percentIncrease = it.percentIncrease) },
                     routines = routineList,
-                    firstDayOfWeek = profile.resolvedFirstDayOfWeek()
+                    firstDayOfWeek = effectiveProfile.resolvedFirstDayOfWeek()
                 )
 
                 val caption = WorkoutShareCardGenerator.buildSummaryShareCaption(
                     timeframe = timeframe,
                     metrics = metrics,
                     performedPrs = performedPrs,
-                    profile = profile
+                    profile = effectiveProfile
                 )
 
                 val imageFile = withContext(Dispatchers.IO) {
@@ -2037,7 +2053,7 @@ class WorkoutViewModel(
                         timeframe = timeframe,
                         metrics = metrics,
                         performedPrs = performedPrs,
-                        profile = profile
+                        profile = effectiveProfile
                     )
                 }
 
@@ -2068,6 +2084,10 @@ class WorkoutViewModel(
                 val workoutList = (workouts.value as? UiState.Success)?.data
                     ?: repository.observeWorkouts(currentUserId).firstOrNull()
                     ?: emptyList()
+                val effectiveProfile = WorkoutAnalyticsHelper.resolveProfileWithLiveStats(
+                    profile = profile,
+                    workouts = workoutList
+                )
                 val logList = (logs.value as? UiState.Success)?.data
                     ?: repository.observeLogs(currentUserId).firstOrNull()
                     ?: emptyList()
@@ -2079,7 +2099,7 @@ class WorkoutViewModel(
                 val caption = WorkoutShareCardGenerator.buildPrsShareCaption(
                     performedPrs = performedPrs,
                     workoutsCount = workoutList.size,
-                    profile = profile
+                    profile = effectiveProfile
                 )
 
                 val imageFile = withContext(Dispatchers.IO) {
@@ -2089,7 +2109,7 @@ class WorkoutViewModel(
                         outputFile = file,
                         performedPrs = performedPrs,
                         workoutsCount = workoutList.size,
-                        profile = profile
+                        profile = effectiveProfile
                     )
                 }
 

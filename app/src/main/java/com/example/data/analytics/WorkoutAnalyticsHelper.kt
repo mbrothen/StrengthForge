@@ -215,6 +215,24 @@ object WorkoutAnalyticsHelper {
         return streak
     }
 
+    fun resolveProfileWithLiveStats(
+        profile: UserProfile,
+        workouts: List<WorkoutSession>,
+        now: Date = Date()
+    ): UserProfile {
+        if (workouts.isEmpty()) return profile
+        val liveStreak = computeWeeklyStreak(
+            workouts = workouts,
+            now = now,
+            firstDayOfWeek = profile.resolvedFirstDayOfWeek()
+        )
+        return profile.copy(
+            currentWeeklyStreak = liveStreak,
+            totalWorkoutsLogged = workouts.size,
+            totalLifetimeVolumeLbs = workouts.sumOf { it.totalVolumeLbs }
+        )
+    }
+
     fun computeWeeklyStreakDetails(
         workouts: List<WorkoutSession>,
         now: Date = Date(),
@@ -569,24 +587,26 @@ object WorkoutAnalyticsHelper {
     fun isNewPersonalRecord(
         sets: List<ExerciseSet>,
         trackingType: ExerciseTrackingType,
-        historicalBest: ExerciseHistoricalBest?
+        historicalBest: ExerciseHistoricalBest?,
+        requireCompletedSets: Boolean = false
     ): Boolean {
-        if (historicalBest == null || sets.isEmpty()) return false
+        val candidateSets = if (requireCompletedSets) sets.filter { it.completed } else sets
+        if (historicalBest == null || candidateSets.isEmpty()) return false
         return when (trackingType) {
             ExerciseTrackingType.TIMED_HOLD -> {
-                val maxDur = sets.maxOfOrNull { it.durationSeconds } ?: 0
-                val maxW = sets.maxOfOrNull { it.weightLbs } ?: 0.0
+                val maxDur = candidateSets.maxOfOrNull { it.durationSeconds } ?: 0
+                val maxW = candidateSets.maxOfOrNull { it.weightLbs } ?: 0.0
                 maxDur > historicalBest.bestDurationSeconds || maxW > historicalBest.maxWeightLbs
             }
             ExerciseTrackingType.BODYWEIGHT_REPS -> {
-                val maxW = sets.maxOfOrNull { it.weightLbs } ?: 0.0
-                val maxReps = sets.maxOfOrNull { it.reps } ?: 0
+                val maxW = candidateSets.maxOfOrNull { it.weightLbs } ?: 0.0
+                val maxReps = candidateSets.maxOfOrNull { it.reps } ?: 0
                 maxW > historicalBest.maxWeightLbs ||
                     (maxW >= historicalBest.maxWeightLbs && maxReps > historicalBest.bestReps)
             }
             ExerciseTrackingType.WEIGHTED -> {
-                val maxW = sets.maxOfOrNull { it.weightLbs } ?: 0.0
-                val max1RM = sets.maxOfOrNull { it.weightLbs * (1.0 + it.reps / 30.0) } ?: 0.0
+                val maxW = candidateSets.maxOfOrNull { it.weightLbs } ?: 0.0
+                val max1RM = candidateSets.maxOfOrNull { it.weightLbs * (1.0 + it.reps / 30.0) } ?: 0.0
                 maxW > historicalBest.maxWeightLbs ||
                     (historicalBest.best1RM > 0.0 && max1RM > historicalBest.best1RM + 0.5)
             }

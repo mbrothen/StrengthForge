@@ -7,10 +7,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -57,6 +59,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.analytics.BodyweightSummary
@@ -149,7 +152,9 @@ fun BodyweightTrendCard(
 
             // Metrics Summary Row
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 BodyweightMetricBox(
@@ -160,6 +165,7 @@ fun BodyweightTrendCard(
                     accentColor = AmberGold,
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .testTag("bodyweight_latest_value")
                 )
                 BodyweightMetricBox(
@@ -170,6 +176,7 @@ fun BodyweightTrendCard(
                     accentColor = ElectricTeal,
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .testTag("bodyweight_seven_day_avg_value")
                 )
             }
@@ -344,24 +351,30 @@ private fun BodyweightMetricBox(
 ) {
     Column(
         modifier = modifier
+            .defaultMinSize(minHeight = 62.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(Color(0xFF0F172A))
             .border(1.dp, SurfaceCardBorder, RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
             text = label.uppercase(),
             style = MaterialTheme.typography.labelSmall,
             color = TextSecondary,
             fontSize = 10.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = value,
             style = MaterialTheme.typography.titleMedium,
             color = accentColor,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

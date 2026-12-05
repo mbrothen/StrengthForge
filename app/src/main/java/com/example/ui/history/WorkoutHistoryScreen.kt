@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -202,7 +203,6 @@ fun WorkoutHistoryScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(BackgroundDark)
-            .padding(bottom = 96.dp)
             .testTag("history_screen")
     ) {
         // Header
@@ -291,9 +291,8 @@ fun WorkoutHistoryScreen(
             0 -> {
                 // Workout History Logs List
                 LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp)
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp)
                 ) {
                     item {
                         Button(
@@ -447,9 +446,8 @@ fun WorkoutHistoryScreen(
             1 -> {
                 // Routines Management List
                 LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp)
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp)
                 ) {
                     item {
                         WeeklyWorkoutScheduleCard(
@@ -500,9 +498,8 @@ fun WorkoutHistoryScreen(
             2 -> {
                 // Exercise Library Management List
                 LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp)
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp)
                 ) {
                     item {
                         Row(
