@@ -38,7 +38,9 @@ data class RoutineSuggestion(
     val matchingRoutines: List<WorkoutRoutine>,
     val isScheduledForDate: Boolean,
     val weekday: Weekday,
-    val reasonLabel: String
+    val reasonLabel: String,
+    val isCompletedForDate: Boolean = false,
+    val nextScheduledWeekday: Weekday? = null
 )
 
 data class ScheduledWeekDay(
@@ -99,43 +101,62 @@ object WorkoutScheduleHelper {
 
     fun suggestRoutineForDate(
         routines: List<WorkoutRoutine>,
-        date: Date = Date()
+        date: Date = Date(),
+        workouts: List<WorkoutSession> = emptyList()
     ): RoutineSuggestion {
         val weekday = weekdayForDate(date)
+        val dateKey = normalizedDateKey(date)
+        val hasCompletedWorkoutOnDate = workouts.any { session ->
+            val sessionKey = session.createdAt?.toDate()?.let { normalizedDateKey(it) }
+                ?: session.dateString.trim()
+            sessionKey == dateKey
+        }
+
         if (routines.isEmpty()) {
             return RoutineSuggestion(
                 routine = null,
                 matchingRoutines = emptyList(),
                 isScheduledForDate = false,
                 weekday = weekday,
-                reasonLabel = "No routines created yet"
+                reasonLabel = "No routines created yet",
+                isCompletedForDate = hasCompletedWorkoutOnDate
             )
         }
 
         val matching = routines.filter { it.scheduledDays.contains(weekday.isoDay) }
-        if (matching.isNotEmpty()) {
+        if (matching.isNotEmpty() && !hasCompletedWorkoutOnDate) {
             val extraNote = if (matching.size > 1) " (${matching.size} scheduled)" else ""
             return RoutineSuggestion(
                 routine = matching.first(),
                 matchingRoutines = matching,
                 isScheduledForDate = true,
                 weekday = weekday,
-                reasonLabel = "Scheduled for ${weekday.fullName}$extraNote"
+                reasonLabel = "Scheduled for ${weekday.fullName}$extraNote",
+                isCompletedForDate = false,
+                nextScheduledWeekday = weekday
             )
         }
 
-        // Fallback: find the next upcoming scheduled routine in the weekly cycle
-        for (offset in 1..6) {
+        // Advance to the next upcoming scheduled routine in the 7-day cycle
+        // (applies both on rest days and once today's workout has already been completed).
+        for (offset in 1..7) {
             val nextIso = ((weekday.isoDay - 1 + offset) % 7) + 1
             val nextMatch = routines.firstOrNull { it.scheduledDays.contains(nextIso) }
             if (nextMatch != null) {
                 val nextDay = Weekday.fromIsoDay(nextIso)
+                val reason = if (hasCompletedWorkoutOnDate) {
+                    "${weekday.shortLabel} workout done · Next: ${nextDay.fullName} (${nextMatch.name})"
+                } else {
+                    "No routine on ${weekday.shortLabel} · Next: ${nextDay.shortLabel} (${nextMatch.name})"
+                }
                 return RoutineSuggestion(
                     routine = nextMatch,
                     matchingRoutines = emptyList(),
                     isScheduledForDate = false,
                     weekday = weekday,
-                    reasonLabel = "No routine on ${weekday.shortLabel} · Next: ${nextDay.shortLabel} (${nextMatch.name})"
+                    reasonLabel = reason,
+                    isCompletedForDate = hasCompletedWorkoutOnDate,
+                    nextScheduledWeekday = nextDay
                 )
             }
         }
@@ -145,7 +166,12 @@ object WorkoutScheduleHelper {
             matchingRoutines = emptyList(),
             isScheduledForDate = false,
             weekday = weekday,
-            reasonLabel = "No scheduled day set yet"
+            reasonLabel = if (hasCompletedWorkoutOnDate) {
+                "${weekday.shortLabel} workout done · Pick your next workout"
+            } else {
+                "No scheduled day set yet"
+            },
+            isCompletedForDate = hasCompletedWorkoutOnDate
         )
     }
 

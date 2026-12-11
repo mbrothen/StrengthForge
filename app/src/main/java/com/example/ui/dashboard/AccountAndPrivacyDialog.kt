@@ -43,12 +43,15 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Scale
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -91,17 +94,25 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import com.example.R
 import com.example.data.analytics.WeightUnit
+import com.example.data.analytics.WeightUnitHelper
+import com.example.data.billing.BillingUiState
+import com.example.data.billing.FreemiumEntitlementPolicy
 import com.example.data.local.LocalSyncStatus
+import com.example.data.model.BodyGender
 import com.example.data.model.UserProfile
 import com.example.data.schedule.Weekday
 import com.example.notifications.RestTimerNotificationHelper
 import com.example.notifications.WorkoutReminderHelper
 import com.example.notifications.WorkoutReminderPlan
+import com.example.ui.billing.ProFeatureBadge
+import com.example.ui.components.BodyProfileFormatHelper
+import com.example.ui.components.BodyProfileFormFields
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.ElectricTeal
 import com.example.ui.theme.GainGreen
 import com.example.ui.theme.LossRed
+import com.example.ui.theme.MetricOrange
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceCardBorder
 import com.example.ui.theme.TextPrimary
@@ -113,6 +124,7 @@ import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlin.math.roundToInt
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -166,6 +178,12 @@ fun AccountAndPrivacyDialog(
     workoutReminderMinute: Int = 0,
     nextReminderPlan: WorkoutReminderPlan? = null,
     syncStatus: LocalSyncStatus = LocalSyncStatus(),
+    latestLoggedWeightLbs: Double? = null,
+    billingState: BillingUiState = BillingUiState(),
+    customRoutinesCount: Int = 0,
+    customExercisesCount: Int = 0,
+    onOpenPaywall: () -> Unit = {},
+    onRestorePurchases: () -> Unit = {},
     onSyncNow: () -> Unit = {},
     onWeightUnitChange: (WeightUnit) -> Unit = {},
     onDefaultRestChange: (Int) -> Unit = {},
@@ -173,6 +191,7 @@ fun AccountAndPrivacyDialog(
     onFirstDayOfWeekChange: (Weekday) -> Unit = {},
     onWorkoutRemindersChange: (Boolean) -> Unit = {},
     onWorkoutReminderTimeChange: (Int, Int) -> Unit = { _, _ -> },
+    onSaveBodyProfile: (bodyWeightLbs: Double?, heightCm: Double?, ageYears: Int?, bodyGender: BodyGender?) -> Unit = { _, _, _, _ -> },
     onOpenGoalOnboarding: () -> Unit = {},
     onDismiss: () -> Unit,
     onDeleteUserData: suspend () -> Result<Unit>
@@ -325,6 +344,120 @@ fun AccountAndPrivacyDialog(
                 }
             }
 
+            // StrengthForge Pro Lifetime Membership Card
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (billingState.isPro) Color(0xFF06291E) else Color(0xFF19150A),
+                border = BorderStroke(
+                    1.dp,
+                    if (billingState.isPro) GainGreen.copy(alpha = 0.65f) else AmberGold.copy(alpha = 0.65f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_pro_membership_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.WorkspacePremium,
+                                contentDescription = "StrengthForge Pro",
+                                tint = if (billingState.isPro) GainGreen else AmberGold,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = if (billingState.isPro) "StrengthForge Pro · Lifetime" else "Free Plan",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = if (billingState.isPro) {
+                                        "All Pro analytics, Sheets, Garmin .FIT & unlimited libraries unlocked forever."
+                                    } else {
+                                        "Custom routines: $customRoutinesCount/${FreemiumEntitlementPolicy.FREE_MAX_CUSTOM_ROUTINES} · Custom exercises: $customExercisesCount/${FreemiumEntitlementPolicy.FREE_MAX_CUSTOM_EXERCISES}"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                        ProFeatureBadge(
+                            label = if (billingState.isPro) "ACTIVE" else "PRO"
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!billingState.isPro) {
+                            Button(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenPaywall()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("settings_upgrade_pro_button"),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = AmberGold,
+                                    contentColor = Color.Black
+                                )
+                            ) {
+                                val priceText = billingState.formattedPrice.takeIf { it.isNotBlank() }
+                                Text(
+                                    text = if (priceText != null) "Unlock Lifetime · $priceText" else "Unlock Pro Lifetime",
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onRestorePurchases,
+                            enabled = !billingState.isRestoring,
+                            modifier = Modifier
+                                .then(if (billingState.isPro) Modifier.fillMaxWidth() else Modifier)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("settings_restore_purchases_button"),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, SurfaceCardBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricTeal)
+                        ) {
+                            Text(
+                                text = if (billingState.isRestoring) "Checking..." else "Restore",
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+
+                    val billingNote = billingState.statusMessage ?: billingState.errorMessage
+                    if (!billingNote.isNullOrBlank()) {
+                        Text(
+                            text = billingNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (billingState.errorMessage != null) LossRed else GainGreen
+                        )
+                    }
+                }
+            }
+
             // Local Room Cache & Cloud Sync Card
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -421,6 +554,198 @@ fun AccountAndPrivacyDialog(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                    }
+                }
+            }
+
+            // Body Profile & Calorie Burn Card
+            val resolvedProfileWeightLbs = profile.resolvedBodyWeightLbs(latestLoggedWeightLbs)
+            val initialFeetInches = remember(profile.heightCm) {
+                profile.heightCm?.takeIf { it > 0.0 }?.let { BodyProfileFormatHelper.cmToFeetAndInches(it) }
+            }
+            var bodyWeightText by remember(resolvedProfileWeightLbs, weightUnit) {
+                mutableStateOf(
+                    resolvedProfileWeightLbs?.let { WeightUnitHelper.formatWeightNumber(it, weightUnit) }.orEmpty()
+                )
+            }
+            var bodyHeightFeetText by remember(initialFeetInches) {
+                mutableStateOf(initialFeetInches?.first?.toString().orEmpty())
+            }
+            var bodyHeightInchesText by remember(initialFeetInches) {
+                mutableStateOf(initialFeetInches?.second?.toString().orEmpty())
+            }
+            var bodyHeightCmText by remember(profile.heightCm) {
+                mutableStateOf(profile.heightCm?.takeIf { it > 0.0 }?.roundToInt()?.toString().orEmpty())
+            }
+            var bodyAgeText by remember(profile.ageYears) {
+                mutableStateOf(profile.ageYears?.takeIf { it > 0 }?.toString().orEmpty())
+            }
+            var bodyGender by remember(profile.bodyGender) {
+                mutableStateOf(profile.resolvedBodyGender())
+            }
+            var bodyProfileError by remember { mutableStateOf<String?>(null) }
+            var bodyProfileSavedNotice by remember { mutableStateOf(false) }
+
+            val missingFields = profile.missingCalorieProfileFields(latestLoggedWeightLbs)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF0B0F17),
+                border = BorderStroke(
+                    1.dp,
+                    if (missingFields.isEmpty()) SurfaceCardBorder else MetricOrange.copy(alpha = 0.5f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_body_profile_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.LocalFireDepartment,
+                                contentDescription = null,
+                                tint = MetricOrange,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "BODY PROFILE & CALORIE BURN",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MetricOrange,
+                                letterSpacing = 0.6.sp
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (missingFields.isEmpty()) GainGreen.copy(alpha = 0.16f) else MetricOrange.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = if (missingFields.isEmpty()) "CALIBRATED" else "NEEDED",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (missingFields.isEmpty()) GainGreen else MetricOrange,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = if (missingFields.isEmpty()) {
+                            "Used to calculate individualized calories burned after each workout."
+                        } else {
+                            "Enter ${missingFields.joinToString(", ").lowercase()} for accurate post-workout calorie burn estimates."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+
+                    BodyProfileFormFields(
+                        weightText = bodyWeightText,
+                        onWeightTextChange = {
+                            bodyWeightText = it
+                            bodyProfileError = null
+                            bodyProfileSavedNotice = false
+                        },
+                        heightFeetText = bodyHeightFeetText,
+                        onHeightFeetTextChange = {
+                            bodyHeightFeetText = it
+                            bodyProfileError = null
+                            bodyProfileSavedNotice = false
+                        },
+                        heightInchesText = bodyHeightInchesText,
+                        onHeightInchesTextChange = {
+                            bodyHeightInchesText = it
+                            bodyProfileError = null
+                            bodyProfileSavedNotice = false
+                        },
+                        heightCmText = bodyHeightCmText,
+                        onHeightCmTextChange = {
+                            bodyHeightCmText = it
+                            bodyProfileError = null
+                            bodyProfileSavedNotice = false
+                        },
+                        ageText = bodyAgeText,
+                        onAgeTextChange = {
+                            bodyAgeText = it
+                            bodyProfileError = null
+                            bodyProfileSavedNotice = false
+                        },
+                        selectedGender = bodyGender,
+                        onGenderSelected = {
+                            bodyGender = it
+                            bodyProfileError = null
+                            bodyProfileSavedNotice = false
+                        },
+                        weightUnit = weightUnit,
+                        validationError = bodyProfileError
+                    )
+
+                    Button(
+                        onClick = {
+                            val parsedWeightDisplay = bodyWeightText.toDoubleOrNull()
+                            val parsedWeightLbs = parsedWeightDisplay?.let { WeightUnitHelper.toLbs(it, weightUnit) }
+                            val parsedHeightCm = if (weightUnit == WeightUnit.KG) {
+                                bodyHeightCmText.toDoubleOrNull()
+                            } else {
+                                val ft = bodyHeightFeetText.toIntOrNull()
+                                val inc = bodyHeightInchesText.toIntOrNull() ?: 0
+                                if (ft != null && ft in 3..8 && inc in 0..11) {
+                                    BodyProfileFormatHelper.feetAndInchesToCm(ft, inc)
+                                } else {
+                                    null
+                                }
+                            }
+                            val parsedAge = bodyAgeText.toIntOrNull()
+
+                            when {
+                                bodyWeightText.isNotBlank() && (parsedWeightLbs == null || parsedWeightLbs < 70.0 || parsedWeightLbs > 500.0) -> {
+                                    bodyProfileError = if (weightUnit == WeightUnit.KG) {
+                                        "Enter weight between 32 and 227 kg."
+                                    } else {
+                                        "Enter weight between 70 and 500 lbs."
+                                    }
+                                }
+                                (bodyHeightFeetText.isNotBlank() || bodyHeightCmText.isNotBlank()) &&
+                                    (parsedHeightCm == null || parsedHeightCm < 120.0 || parsedHeightCm > 230.0) -> {
+                                    bodyProfileError = if (weightUnit == WeightUnit.KG) {
+                                        "Enter height between 120 and 230 cm."
+                                    } else {
+                                        "Enter a valid height (e.g. 5 ft 10 in)."
+                                    }
+                                }
+                                bodyAgeText.isNotBlank() && (parsedAge == null || parsedAge < 13 || parsedAge > 100) -> {
+                                    bodyProfileError = "Enter an age between 13 and 100."
+                                }
+                                else -> {
+                                    onSaveBodyProfile(parsedWeightLbs, parsedHeightCm, parsedAge, bodyGender)
+                                    bodyProfileSavedNotice = true
+                                    Toast.makeText(context, "Body profile saved", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("settings_save_body_profile_button"),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AmberGold,
+                            contentColor = Color.Black
+                        )
+                    ) {
+                        Text(
+                            text = if (bodyProfileSavedNotice) "Saved Body Profile" else "Save Body Profile",
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -897,6 +1222,11 @@ fun AccountAndPrivacyDialog(
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
+                    Text(
+                        text = "Published by Big Head Labs LLC · Support: bigheadlabsllc@gmail.com",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ElectricTeal.copy(alpha = 0.9f)
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1039,7 +1369,7 @@ fun AccountAndPrivacyDialog(
                         color = TextSecondary
                     )
                     Text(
-                        text = "You will be prompted to verify with your Google Account before deletion proceeds. Local exported CSV/.FIT files and Google Drive Sheets remain under your control.",
+                        text = "You will be prompted to verify with your Google Account before deletion proceeds. Local exported CSV/.FIT files, Google Drive Sheets, and any Google Play purchase receipts remain under your Google Account.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )

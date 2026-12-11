@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -85,29 +88,38 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.analytics.AnatomyMuscle
 import com.example.data.analytics.BarEquipment
 import com.example.data.analytics.BarEquipmentCatalog
+import com.example.data.analytics.ExerciseTemplate
+import com.example.data.analytics.ExerciseTemplateCatalog
 import com.example.data.analytics.MuscleAnatomyHelper
 import com.example.data.analytics.PerformedExercisePr
 import com.example.data.analytics.WeightUnit
 import com.example.data.analytics.WeightUnitHelper
 import com.example.data.analytics.WorkoutAnalyticsHelper
+import com.example.data.analytics.WorkoutCompletionSummaryHelper
+import com.example.data.billing.FreemiumEntitlementPolicy
+import com.example.data.billing.ProFeature
 import com.example.data.model.ExerciseRecord
 import com.example.data.model.ExerciseTrackingType
+import com.example.data.model.UserProfile
 import com.example.data.model.WorkoutExerciseLog
 import com.example.data.model.WorkoutRoutine
 import com.example.data.model.WorkoutSession
 import com.example.data.schedule.Weekday
 import com.example.data.schedule.WorkoutScheduleHelper
+import com.example.ui.billing.ProFeatureBadge
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.BackgroundDark
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.ElectricTeal
 import com.example.ui.theme.GainGreen
 import com.example.ui.theme.LossRed
+import com.example.ui.theme.MetricOrange
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceCardBorder
 import com.example.ui.theme.TextPrimary
@@ -144,16 +156,23 @@ fun WorkoutHistoryScreen(
     val weightUnit by viewModel.weightUnit.collectAsState()
     val defaultRestSeconds by viewModel.defaultRestSeconds.collectAsState()
     val equipmentCatalog by viewModel.equipmentCatalog.collectAsState()
+    val profileState by viewModel.userProfile.collectAsState()
+    val bodyweightSummary by viewModel.bodyweightSummary.collectAsState()
+    val isPro by viewModel.isProUser.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Workout Logs, 1 = Routines, 2 = Exercises
     var logSearchQuery by remember { mutableStateOf("") }
     var exerciseSearchQuery by remember { mutableStateOf("") }
     var selectedCategoryFilter by remember { mutableStateOf("All") }
 
+    val userProfile = (profileState as? UiState.Success)?.data ?: UserProfile()
+    val resolvedBodyweightLbs = userProfile.resolvedBodyWeightLbs(bodyweightSummary.latestWeightLbs)
     val workouts = (workoutsState as? UiState.Success)?.data ?: emptyList()
     val exercises = (exercisesState as? UiState.Success)?.data ?: emptyList()
     val routines = (routinesState as? UiState.Success)?.data ?: emptyList()
     val allLogs = (logsState as? UiState.Success)?.data ?: emptyList()
+    val customRoutinesCount = remember(routines) { FreemiumEntitlementPolicy.countCustomRoutines(routines) }
+    val customExercisesCount = remember(exercises) { FreemiumEntitlementPolicy.countCustomExercises(exercises) }
 
     val logsByWorkoutId = remember(allLogs) {
         allLogs.groupBy { it.workoutId }
@@ -424,18 +443,41 @@ fun WorkoutHistoryScreen(
                     } else {
                         items(filteredWorkouts, key = { it.id }) { workout ->
                             val logsForWorkout = logsByWorkoutId[workout.id] ?: emptyList()
+                            val estCalories = remember(
+                                workout,
+                                resolvedBodyweightLbs,
+                                userProfile.heightCm,
+                                userProfile.ageYears,
+                                userProfile.bodyGender
+                            ) {
+                                WorkoutCompletionSummaryHelper.estimateCaloriesBurned(
+                                    durationMinutes = workout.durationMinutes,
+                                    completedSets = workout.completedSetsCount,
+                                    totalVolumeLbs = workout.totalVolumeLbs,
+                                    bodyweightLbs = resolvedBodyweightLbs,
+                                    heightCm = userProfile.heightCm,
+                                    ageYears = userProfile.ageYears,
+                                    bodyGender = userProfile.resolvedBodyGender()
+                                )
+                            }
                             ExpandableWorkoutHistoryCard(
                                 workout = workout,
                                 workoutLogs = logsForWorkout,
                                 exercisesCatalog = exercises,
                                 weightUnit = weightUnit,
-                                onEditDetails = { workoutToEdit = workout },
-                                onEditExercises = {
-                                    viewModel.startEditingWorkout(workout)
-                                    onOpenWorkoutTab()
+                                estimatedCaloriesBurned = estCalories,
+                                hasCompleteBodyProfile = userProfile.missingCalorieProfileFields(bodyweightSummary.latestWeightLbs).isEmpty(),
+                                onEditWorkout = { workoutToEdit = workout },
+                                onExportGarminFit = {
+                                    viewModel.requireProFeature(ProFeature.GARMIN_FIT_EXPORT) {
+                                        viewModel.exportSingleWorkoutToFit(workout)
+                                    }
                                 },
-                                onExportGarminFit = { viewModel.exportSingleWorkoutToFit(workout) },
-                                onShare = { viewModel.prepareWorkoutSocialShare(workout) },
+                                onShare = {
+                                    viewModel.requireProFeature(ProFeature.SOCIAL_SHARE_GRAPHICS) {
+                                        viewModel.prepareWorkoutSocialShare(workout)
+                                    }
+                                },
                                 onDelete = { workoutToDelete = workout }
                             )
                             Spacer(modifier = Modifier.height(12.dp))
@@ -460,8 +502,12 @@ fun WorkoutHistoryScreen(
                         Spacer(modifier = Modifier.height(14.dp))
                         Button(
                             onClick = {
-                                routineToEdit = null
-                                showRoutineDialog = true
+                                if (FreemiumEntitlementPolicy.canCreateCustomRoutine(isPro, routines)) {
+                                    routineToEdit = null
+                                    showRoutineDialog = true
+                                } else {
+                                    viewModel.openPaywall(ProFeature.UNLIMITED_ROUTINES)
+                                }
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -476,6 +522,14 @@ fun WorkoutHistoryScreen(
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Create Grouped Routine", fontWeight = FontWeight.Bold)
+                            if (!isPro) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "$customRoutinesCount/${FreemiumEntitlementPolicy.FREE_MAX_CUSTOM_ROUTINES} Free",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (customRoutinesCount >= FreemiumEntitlementPolicy.FREE_MAX_CUSTOM_ROUTINES) AmberGold else TextSecondary
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.height(14.dp))
                     }
@@ -508,8 +562,12 @@ fun WorkoutHistoryScreen(
                         ) {
                             Button(
                                 onClick = {
-                                    exerciseToEdit = null
-                                    showExerciseDialog = true
+                                    if (FreemiumEntitlementPolicy.canCreateCustomExercise(isPro, exercises)) {
+                                        exerciseToEdit = null
+                                        showExerciseDialog = true
+                                    } else {
+                                        viewModel.openPaywall(ProFeature.UNLIMITED_EXERCISES)
+                                    }
                                 },
                                 modifier = Modifier
                                     .weight(1f)
@@ -522,7 +580,10 @@ fun WorkoutHistoryScreen(
                             ) {
                                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Add Exercise", fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = if (isPro) "Add Exercise" else "Add (${customExercisesCount}/${FreemiumEntitlementPolicy.FREE_MAX_CUSTOM_EXERCISES})",
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                             OutlinedButton(
                                 onClick = { showEquipmentDatabaseDialog = true },
@@ -762,9 +823,12 @@ fun WorkoutHistoryScreen(
     if (showExerciseDialog) {
         AddEditExerciseDialog(
             initialExercise = exerciseToEdit,
+            existingExercises = exercises,
             weightUnit = weightUnit,
             equipmentCatalog = equipmentCatalog,
+            isPro = isPro,
             onOpenEquipmentDatabase = { showEquipmentDatabaseDialog = true },
+            onOpenEquipmentPaywall = { viewModel.openPaywall(ProFeature.CUSTOM_EQUIPMENT) },
             onDismiss = { showExerciseDialog = false },
             onSave = { record ->
                 viewModel.saveExercise(record) {
@@ -783,8 +847,10 @@ fun WorkoutHistoryScreen(
         EquipmentDatabaseDialog(
             equipmentCatalog = equipmentCatalog,
             weightUnit = weightUnit,
+            isPro = isPro,
             onSaveEquipment = { item -> viewModel.saveEquipmentItem(item) },
             onDeleteOrResetEquipment = { eqId -> viewModel.deleteOrResetEquipmentItem(eqId) },
+            onOpenEquipmentPaywall = { viewModel.openPaywall(ProFeature.CUSTOM_EQUIPMENT) },
             onDismiss = { showEquipmentDatabaseDialog = false }
         )
     }
@@ -812,8 +878,9 @@ fun ExpandableWorkoutHistoryCard(
     workoutLogs: List<WorkoutExerciseLog> = emptyList(),
     exercisesCatalog: List<ExerciseRecord> = emptyList(),
     weightUnit: WeightUnit = WeightUnit.LBS,
-    onEditDetails: () -> Unit = {},
-    onEditExercises: () -> Unit = {},
+    estimatedCaloriesBurned: Int? = null,
+    hasCompleteBodyProfile: Boolean = true,
+    onEditWorkout: () -> Unit = {},
     onExportGarminFit: () -> Unit = {},
     onShare: () -> Unit = {},
     onDelete: () -> Unit = {}
@@ -848,6 +915,29 @@ fun ExpandableWorkoutHistoryCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
+                    if (estimatedCaloriesBurned != null) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.LocalFireDepartment,
+                                contentDescription = null,
+                                tint = MetricOrange,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (hasCompleteBodyProfile) {
+                                    "~$estimatedCaloriesBurned kcal burned"
+                                } else {
+                                    "~$estimatedCaloriesBurned kcal est."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MetricOrange,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.testTag("history_workout_calories_${workout.id}")
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.width(8.dp))
@@ -877,40 +967,33 @@ fun ExpandableWorkoutHistoryCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Always-accessible Edit & Delete bar with full >=48dp touch target height
+            // Single consolidated Edit button (date, details, & exercises/sets) + quick actions
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedButton(
-                    onClick = onEditExercises,
+                    onClick = onEditWorkout,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
-                        .testTag("history_edit_sets_${workout.id}"),
+                        .testTag("history_edit_workout_${workout.id}"),
                     shape = RoundedCornerShape(10.dp),
                     border = androidx.compose.foundation.BorderStroke(1.dp, AmberGold.copy(alpha = 0.6f)),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = AmberGold)
                 ) {
-                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Edit Sets", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                }
-
-                OutlinedButton(
-                    onClick = onEditDetails,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("history_edit_info_${workout.id}"),
-                    shape = RoundedCornerShape(10.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, ElectricTeal.copy(alpha = 0.6f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricTeal)
-                ) {
-                    Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Edit Info", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Edit Workout",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 IconButton(
@@ -968,8 +1051,9 @@ fun ExpandableWorkoutHistoryCard(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                     }
+                    val calSuffix = estimatedCaloriesBurned?.let { " · ~$it kcal burned" }.orEmpty()
                     Text(
-                        text = "Completed ${workout.completedSetsCount} total sets across ${workout.exerciseCount} exercises.",
+                        text = "Completed ${workout.completedSetsCount} total sets across ${workout.exerciseCount} exercises$calSuffix.",
                         style = MaterialTheme.typography.bodySmall,
                         color = GainGreen
                     )
@@ -1427,9 +1511,12 @@ fun ExerciseLibraryItem(
 @Composable
 fun AddEditExerciseDialog(
     initialExercise: ExerciseRecord?,
+    existingExercises: List<ExerciseRecord> = emptyList(),
     weightUnit: WeightUnit = WeightUnit.LBS,
     equipmentCatalog: List<BarEquipment> = BarEquipmentCatalog.DEFAULT_EQUIPMENT,
+    isPro: Boolean = true,
     onOpenEquipmentDatabase: () -> Unit = {},
+    onOpenEquipmentPaywall: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (ExerciseRecord) -> Unit,
     onDelete: (String) -> Unit
@@ -1440,6 +1527,8 @@ fun AddEditExerciseDialog(
     var trackingType by remember {
         mutableStateOf(initialExercise?.resolvedTrackingType() ?: ExerciseTrackingType.WEIGHTED)
     }
+    var hideSuggestions by remember(initialExercise) { mutableStateOf(false) }
+    var appliedTemplateName by remember(initialExercise) { mutableStateOf<String?>(null) }
     val initialResolvedEq = remember(initialExercise, equipmentCatalog) {
         initialExercise?.resolvedBarEquipment(equipmentCatalog)
             ?: equipmentCatalog.firstOrNull { it.id == BarEquipmentCatalog.ID_STANDARD_BAR }
@@ -1522,6 +1611,64 @@ fun AddEditExerciseDialog(
     }
 
     val categories = listOf("Chest", "Back", "Legs", "Shoulders", "Arms", "Core")
+    val existingNamesLower = remember(existingExercises) {
+        existingExercises.map { it.name.trim().lowercase() }.toSet()
+    }
+    val exerciseSuggestions = remember(name, initialExercise, hideSuggestions, appliedTemplateName) {
+        if (initialExercise == null &&
+            !hideSuggestions &&
+            name.isNotBlank() &&
+            !name.trim().equals(appliedTemplateName, ignoreCase = true)
+        ) {
+            ExerciseTemplateCatalog.search(query = name, limit = 6)
+        } else {
+            emptyList()
+        }
+    }
+
+    fun applyExerciseTemplate(template: ExerciseTemplate) {
+        name = template.name
+        appliedTemplateName = template.name
+        hideSuggestions = true
+        trackingType = template.trackingType
+        category = template.category
+
+        val matchedEq = equipmentCatalog.firstOrNull { it.id == template.equipmentId }
+            ?: BarEquipmentCatalog.inferDefaultEquipment(
+                exerciseName = template.name,
+                exerciseId = template.id,
+                trackingType = template.trackingType,
+                catalog = equipmentCatalog
+            )
+        selectedEquipmentId = matchedEq.id
+        selectedBarWeightLbs = matchedEq.weightLbs
+        hasUserPickedEquipment = true
+
+        hasManualMuscleOverride = true
+        customPrimaryMuscles = template.primaryMuscles.toSet()
+        customSecondaryMuscles = template.secondaryMuscles.toSet()
+
+        defaultSetsText = template.defaultSets.toString()
+        defaultRepsText = template.defaultReps.toString()
+        defaultDurationText = template.defaultDurationSeconds.toString()
+        bestDurationText = template.defaultDurationSeconds.toString()
+
+        if (template.trackingType == ExerciseTrackingType.WEIGHTED) {
+            val weightDisplay = WeightUnitHelper.formatWeightNumber(
+                template.suggestedStartingWeightLbs,
+                weightUnit
+            )
+            startingWeight = weightDisplay
+            currentMaxWeight = weightDisplay
+        } else {
+            startingWeight = "0"
+            currentMaxWeight = "0"
+        }
+
+        if (notes.isBlank() && template.notes.isNotBlank()) {
+            notes = template.notes
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1542,6 +1689,10 @@ fun AddEditExerciseDialog(
                     value = name,
                     onValueChange = { updatedName ->
                         name = updatedName
+                        if (!updatedName.trim().equals(appliedTemplateName, ignoreCase = true)) {
+                            appliedTemplateName = null
+                            hideSuggestions = false
+                        }
                         if (!hasUserPickedEquipment && trackingType == ExerciseTrackingType.WEIGHTED) {
                             val inferred = BarEquipmentCatalog.inferDefaultEquipment(
                                 exerciseName = updatedName,
@@ -1552,7 +1703,7 @@ fun AddEditExerciseDialog(
                         }
                     },
                     label = { Text("Exercise Name") },
-                    placeholder = { Text("e.g. EZ Bar Curl, Barbell Bench Press, Plank") },
+                    placeholder = { Text("Start typing (e.g. Bench, RDL, EZ Curl, Plank)") },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("exercise_name_input"),
@@ -1563,6 +1714,148 @@ fun AddEditExerciseDialog(
                         unfocusedBorderColor = SurfaceCardBorder
                     )
                 )
+
+                if (appliedTemplateName != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(ElectricTeal.copy(alpha = 0.12f))
+                            .border(1.dp, ElectricTeal.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("exercise_template_applied_banner"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = ElectricTeal,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Target muscles & equipment pre-filled from catalog",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ElectricTeal,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = exerciseSuggestions.isNotEmpty()) {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .testTag("exercise_suggestions_card"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, ElectricTeal.copy(alpha = 0.45f))
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = ElectricTeal,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "EXERCISE SUGGESTIONS",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ElectricTeal,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Text(
+                                    text = "Hide",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { hideSuggestions = true }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        .testTag("hide_exercise_suggestions_button")
+                                )
+                            }
+                            HorizontalDivider(color = SurfaceCardBorder)
+                            exerciseSuggestions.forEachIndexed { idx, suggestion ->
+                                val alreadyAdded = suggestion.name.trim().lowercase() in existingNamesLower
+                                val equipmentLabel = suggestion.equipmentShortLabel(equipmentCatalog)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clickable { applyExerciseTemplate(suggestion) }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                        .testTag("exercise_suggestion_${suggestion.id}"),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = suggestion.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (alreadyAdded) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(4.dp))
+                                                        .background(AmberGold.copy(alpha = 0.16f))
+                                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "In Library",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontSize = 10.sp,
+                                                        color = AmberGold,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = "${suggestion.category} (${suggestion.primaryMusclesSummary()}) · $equipmentLabel",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = "Select ${suggestion.name}",
+                                        tint = AmberGold,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                if (idx < exerciseSuggestions.lastIndex) {
+                                    HorizontalDivider(color = SurfaceCardBorder.copy(alpha = 0.6f))
+                                }
+                            }
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -1637,6 +1930,7 @@ fun AddEditExerciseDialog(
                         selectedEquipmentId = selectedEquipmentId,
                         customBarWeightLbs = selectedBarWeightLbs,
                         weightUnit = weightUnit,
+                        isPro = isPro,
                         onSelectEquipment = { eq ->
                             hasUserPickedEquipment = true
                             selectedEquipmentId = eq.id
@@ -1647,7 +1941,8 @@ fun AddEditExerciseDialog(
                             selectedEquipmentId = ""
                             selectedBarWeightLbs = customLbs
                         },
-                        onManageEquipmentClick = onOpenEquipmentDatabase
+                        onManageEquipmentClick = onOpenEquipmentDatabase,
+                        onOpenEquipmentPaywall = onOpenEquipmentPaywall
                     )
                 }
 
@@ -1659,7 +1954,11 @@ fun AddEditExerciseDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (hasManualMuscleOverride) "Muscles Highlighted (Custom)" else "Muscles Highlighted (Auto)",
+                        text = when {
+                            appliedTemplateName != null -> "Muscles Highlighted (Pre-filled)"
+                            hasManualMuscleOverride -> "Muscles Highlighted (Custom)"
+                            else -> "Muscles Highlighted (Auto)"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = ElectricTeal,
                         fontWeight = FontWeight.Bold

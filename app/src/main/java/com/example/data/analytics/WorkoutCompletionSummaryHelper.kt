@@ -1,5 +1,6 @@
 package com.example.data.analytics
 
+import com.example.data.model.BodyGender
 import com.example.data.model.ExerciseRecord
 import com.example.data.model.ExerciseTrackingType
 import com.example.data.model.WorkoutExerciseLog
@@ -43,29 +44,66 @@ data class WorkoutCompletionSummary(
     val volumePercentDelta: Double?,
     val estimatedCaloriesBurned: Int,
     val bodyweightUsedLbs: Double?,
+    val heightCmUsed: Double? = null,
+    val ageYearsUsed: Int? = null,
+    val bodyGenderUsed: BodyGender? = null,
+    val missingBodyProfileFields: List<String> = emptyList(),
     val durationMinutes: Int,
     val totalCompletedSets: Int,
     val totalReps: Int,
     val liftDeltas: List<ExerciseLiftDelta>,
     val prCount: Int,
     val isEditMode: Boolean = false
-)
+) {
+    val hasCompleteBodyProfile: Boolean
+        get() = missingBodyProfileFields.isEmpty()
+}
 
 object WorkoutCompletionSummaryHelper {
 
     private const val DEFAULT_BODYWEIGHT_LBS = 172.0 // ~78 kg fallback when no weigh-in logged
+    private const val DEFAULT_HEIGHT_CM_MALE = 175.0
+    private const val DEFAULT_HEIGHT_CM_FEMALE = 163.0
+    private const val DEFAULT_AGE_YEARS = 30
+
+    fun missingBodyProfileFields(
+        bodyweightLbs: Double?,
+        heightCm: Double?,
+        ageYears: Int?,
+        bodyGender: BodyGender?
+    ): List<String> {
+        return buildList {
+            if (bodyweightLbs == null || bodyweightLbs <= 0.0) add("Weight")
+            if (heightCm == null || heightCm <= 0.0) add("Height")
+            if (ageYears == null || ageYears <= 0) add("Age")
+            if (bodyGender == null) add("Gender")
+        }
+    }
 
     fun estimateCaloriesBurned(
         durationMinutes: Int,
         completedSets: Int,
         totalVolumeLbs: Double,
-        bodyweightLbs: Double?
+        bodyweightLbs: Double?,
+        heightCm: Double? = null,
+        ageYears: Int? = null,
+        bodyGender: BodyGender? = null
     ): Int {
         val mins = maxOf(1, durationMinutes)
         val effectiveWeightKg = WeightUnitHelper.fromLbs(
-            (bodyweightLbs ?: DEFAULT_BODYWEIGHT_LBS).coerceIn(80.0, 450.0),
+            (bodyweightLbs?.takeIf { it > 0.0 } ?: DEFAULT_BODYWEIGHT_LBS).coerceIn(70.0, 500.0),
             WeightUnit.KG
         )
+        val defaultHeight = if (bodyGender == BodyGender.FEMALE) DEFAULT_HEIGHT_CM_FEMALE else DEFAULT_HEIGHT_CM_MALE
+        val effectiveHeightCm = (heightCm?.takeIf { it > 0.0 } ?: defaultHeight).coerceIn(120.0, 230.0)
+        val effectiveAge = (ageYears?.takeIf { it > 0 } ?: DEFAULT_AGE_YEARS).coerceIn(13, 100)
+        val genderOffset = bodyGender?.mifflinOffset ?: BodyGender.OTHER.mifflinOffset
+
+        // Individualized Mifflin-St Jeor RMR (kcal/min) scaled by resistance-training MET intensity
+        val bmrKcalPerDay = (10.0 * effectiveWeightKg + 6.25 * effectiveHeightCm - 5.0 * effectiveAge + genderOffset)
+            .coerceAtLeast(800.0)
+        val rmrPerMin = bmrKcalPerDay / 1440.0
+
         val setsPerMin = completedSets.toDouble() / mins.toDouble()
         val volumePerMin = totalVolumeLbs / mins.toDouble()
         val met = when {
@@ -73,8 +111,42 @@ object WorkoutCompletionSummaryHelper {
             setsPerMin >= 0.35 || volumePerMin >= 180.0 -> 5.2
             else -> 4.5
         }
-        val kcal = (met * 3.5 * effectiveWeightKg / 200.0) * mins
+        val kcal = met * rmrPerMin * mins
         return kcal.roundToInt().coerceAtLeast(10)
+    }
+
+    fun recalculateCalories(
+        summary: WorkoutCompletionSummary,
+        bodyweightLbs: Double?,
+        heightCm: Double?,
+        ageYears: Int?,
+        bodyGender: BodyGender?
+    ): WorkoutCompletionSummary {
+        val effectiveWeight = bodyweightLbs?.takeIf { it > 0.0 }
+        val effectiveHeight = heightCm?.takeIf { it > 0.0 }
+        val effectiveAge = ageYears?.takeIf { it > 0 }
+        val updatedCalories = estimateCaloriesBurned(
+            durationMinutes = summary.durationMinutes,
+            completedSets = summary.totalCompletedSets,
+            totalVolumeLbs = summary.totalVolumeLbs,
+            bodyweightLbs = effectiveWeight,
+            heightCm = effectiveHeight,
+            ageYears = effectiveAge,
+            bodyGender = bodyGender
+        )
+        return summary.copy(
+            estimatedCaloriesBurned = updatedCalories,
+            bodyweightUsedLbs = effectiveWeight,
+            heightCmUsed = effectiveHeight,
+            ageYearsUsed = effectiveAge,
+            bodyGenderUsed = bodyGender,
+            missingBodyProfileFields = missingBodyProfileFields(
+                bodyweightLbs = effectiveWeight,
+                heightCm = effectiveHeight,
+                ageYears = effectiveAge,
+                bodyGender = bodyGender
+            )
+        )
     }
 
     fun buildSummary(
@@ -89,6 +161,9 @@ object WorkoutCompletionSummaryHelper {
         priorWorkouts: List<WorkoutSession>,
         exercisesCatalog: List<ExerciseRecord>,
         latestBodyweightLbs: Double?,
+        heightCm: Double? = null,
+        ageYears: Int? = null,
+        bodyGender: BodyGender? = null,
         isEditMode: Boolean = false
     ): WorkoutCompletionSummary {
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -128,11 +203,24 @@ object WorkoutCompletionSummaryHelper {
             null
         }
 
+        val effectiveWeight = latestBodyweightLbs?.takeIf { it > 0.0 }
+        val effectiveHeight = heightCm?.takeIf { it > 0.0 }
+        val effectiveAge = ageYears?.takeIf { it > 0 }
+        val missingFields = missingBodyProfileFields(
+            bodyweightLbs = effectiveWeight,
+            heightCm = effectiveHeight,
+            ageYears = effectiveAge,
+            bodyGender = bodyGender
+        )
+
         val calories = estimateCaloriesBurned(
             durationMinutes = durationMinutes,
             completedSets = totalCompletedSets,
             totalVolumeLbs = totalVolumeLbs,
-            bodyweightLbs = latestBodyweightLbs
+            bodyweightLbs = effectiveWeight,
+            heightCm = effectiveHeight,
+            ageYears = effectiveAge,
+            bodyGender = bodyGender
         )
 
         val muscleProfile = MuscleAnatomyHelper.computeWorkoutMuscleProfile(
@@ -159,7 +247,11 @@ object WorkoutCompletionSummaryHelper {
             volumeDeltaLbs = volumeDelta,
             volumePercentDelta = volumePctDelta,
             estimatedCaloriesBurned = calories,
-            bodyweightUsedLbs = latestBodyweightLbs,
+            bodyweightUsedLbs = effectiveWeight,
+            heightCmUsed = effectiveHeight,
+            ageYearsUsed = effectiveAge,
+            bodyGenderUsed = bodyGender,
+            missingBodyProfileFields = missingFields,
             durationMinutes = maxOf(1, durationMinutes),
             totalCompletedSets = totalCompletedSets,
             totalReps = totalReps,

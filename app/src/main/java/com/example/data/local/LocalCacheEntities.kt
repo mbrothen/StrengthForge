@@ -32,6 +32,10 @@ data class CachedUserProfileEntity(
     val workoutRemindersEnabled: Boolean,
     val workoutReminderHour: Int,
     val workoutReminderMinute: Int,
+    val bodyWeightLbs: Double? = null,
+    val heightCm: Double? = null,
+    val ageYears: Int? = null,
+    val bodyGender: String = "",
     val mealPresetsJson: String,
     val equipmentPresetsJson: String = "[]",
     val updatedAtMs: Long,
@@ -186,6 +190,7 @@ enum class SyncOpType {
     UPDATE_GOOGLE_SHEET_META,
     UPDATE_AUTO_SYNC_SHEETS,
     UPDATE_USER_PREFERENCES,
+    UPDATE_BODY_PROFILE,
     COMPLETE_ONBOARDING,
     DELETE_ALL_USER_DATA
 }

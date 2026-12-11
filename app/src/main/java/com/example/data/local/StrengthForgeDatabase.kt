@@ -16,7 +16,7 @@ import androidx.room.RoomDatabase
         CachedBodyweightEntity::class,
         PendingSyncOpEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class StrengthForgeDatabase : RoomDatabase() {
@@ -33,6 +33,15 @@ abstract class StrengthForgeDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cached_user_profiles ADD COLUMN bodyWeightLbs REAL")
+                db.execSQL("ALTER TABLE cached_user_profiles ADD COLUMN heightCm REAL")
+                db.execSQL("ALTER TABLE cached_user_profiles ADD COLUMN ageYears INTEGER")
+                db.execSQL("ALTER TABLE cached_user_profiles ADD COLUMN bodyGender TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var INSTANCE: StrengthForgeDatabase? = null
 
@@ -43,7 +52,7 @@ abstract class StrengthForgeDatabase : RoomDatabase() {
                     StrengthForgeDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

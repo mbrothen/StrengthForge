@@ -76,8 +76,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import com.example.data.billing.ProFeature
 import com.example.data.model.MealEntry
 import com.example.data.model.UserProfile
+import com.example.ui.billing.ProFeatureBadge
 import com.example.ui.components.BodyweightTrendCard
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.BackgroundDark
@@ -107,6 +109,7 @@ fun NutritionScreen(viewModel: WorkoutViewModel) {
     val csvExportState by viewModel.csvExportState.collectAsState()
     val bodyweightSummary by viewModel.bodyweightSummary.collectAsState()
     val weightUnit by viewModel.weightUnit.collectAsState()
+    val isPro by viewModel.isProUser.collectAsState()
 
     val profile = (profileState as? UiState.Success)?.data ?: UserProfile()
     val isToday = selectedDate == viewModel.todayDateString
@@ -753,17 +756,38 @@ fun NutritionScreen(viewModel: WorkoutViewModel) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { saveAsPreset = !saveAsPreset }
+                            .clickable {
+                                if (isPro) {
+                                    saveAsPreset = !saveAsPreset
+                                } else {
+                                    viewModel.openPaywall(ProFeature.CUSTOM_MEAL_PRESETS)
+                                }
+                            }
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Checkbox(
-                            checked = saveAsPreset,
-                            onCheckedChange = { saveAsPreset = it },
+                            checked = saveAsPreset && isPro,
+                            onCheckedChange = { checked ->
+                                if (isPro) {
+                                    saveAsPreset = checked
+                                } else {
+                                    viewModel.openPaywall(ProFeature.CUSTOM_MEAL_PRESETS)
+                                }
+                            },
                             colors = CheckboxDefaults.colors(checkedColor = ElectricTeal, checkmarkColor = Color.Black)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Save as reusable preset", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            text = "Save as reusable preset",
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (!isPro) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            ProFeatureBadge()
+                        }
                     }
                 }
             },
@@ -783,7 +807,7 @@ fun NutritionScreen(viewModel: WorkoutViewModel) {
                             mealName = cleanName,
                             dateString = selectedDate
                         )
-                        if (saveAsPreset) {
+                        if (saveAsPreset && isPro) {
                             viewModel.saveMealPreset(cleanName, c, p, cb, f)
                         }
                         showQuickAddDialog = false

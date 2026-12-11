@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,8 +65,11 @@ import com.example.data.analytics.ExerciseLiftDelta
 import com.example.data.analytics.WeightUnit
 import com.example.data.analytics.WeightUnitHelper
 import com.example.data.analytics.WorkoutCompletionSummary
+import com.example.data.model.BodyGender
 import com.example.data.model.ExerciseTrackingType
 import com.example.data.model.WorkoutSession
+import com.example.ui.billing.ProFeatureBadge
+import com.example.ui.components.BodyProfileCalorieDialog
 import com.example.ui.components.HumanMuscleMapCard
 import com.example.ui.components.WorkoutBreakdownSection
 import com.example.ui.theme.AmberGold
@@ -82,12 +90,20 @@ fun WorkoutCompletionSummaryScreen(
     summary: WorkoutCompletionSummary,
     weightUnit: WeightUnit,
     weeklyStreak: Int,
+    isPro: Boolean = false,
+    onSaveBodyProfile: (bodyWeightLbs: Double, heightCm: Double, ageYears: Int, gender: BodyGender) -> Unit = { _, _, _, _ -> },
     onShareWorkout: (WorkoutSession) -> Unit,
     onDoneToHistory: () -> Unit,
     onDoneToDashboard: () -> Unit
 ) {
+    var showBodyProfileDialog by remember { mutableStateOf(false) }
+
     BackHandler {
-        onDoneToHistory()
+        if (showBodyProfileDialog) {
+            showBodyProfileDialog = false
+        } else {
+            onDoneToHistory()
+        }
     }
 
     Column(
@@ -243,16 +259,29 @@ fun WorkoutCompletionSummaryScreen(
                         .testTag("summary_total_volume_tile")
                 )
 
-                val bwNote = summary.bodyweightUsedLbs?.let {
-                    "Based on ${summary.durationMinutes}m · ${WeightUnitHelper.formatWeightWithUnit(it, weightUnit)}"
-                } ?: "Based on ${summary.durationMinutes}m · Strength intensity"
+                val hasCompleteBodyProfile = summary.hasCompleteBodyProfile
+                val caloriesHeadline = if (hasCompleteBodyProfile) {
+                    "${summary.estimatedCaloriesBurned} kcal"
+                } else {
+                    "-- kcal"
+                }
+                val bwNote = if (hasCompleteBodyProfile) {
+                    summary.bodyweightUsedLbs?.let {
+                        "${summary.durationMinutes}m · ${WeightUnitHelper.formatWeightWithUnit(it, weightUnit)} · Tap to edit"
+                    } ?: "Based on ${summary.durationMinutes}m · Tap to edit"
+                } else {
+                    "Enter height, weight & gender →"
+                }
                 SummaryMetricTile(
                     icon = Icons.Default.LocalFireDepartment,
                     iconTint = MetricOrange,
                     title = "EST. CALORIES BURNED",
-                    value = "${summary.estimatedCaloriesBurned} kcal",
+                    value = caloriesHeadline,
                     subtitle = bwNote,
-                    subtitleColor = TextSecondary,
+                    subtitleColor = if (hasCompleteBodyProfile) TextSecondary else AmberGold,
+                    borderColor = if (hasCompleteBodyProfile) SurfaceCardBorder else AmberGold.copy(alpha = 0.55f),
+                    actionBadgeText = if (hasCompleteBodyProfile) null else "Calculate →",
+                    onClick = { showBodyProfileDialog = true },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
@@ -417,6 +446,10 @@ fun WorkoutCompletionSummaryScreen(
                         Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Share", fontWeight = FontWeight.Bold)
+                        if (!isPro) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            ProFeatureBadge()
+                        }
                     }
 
                     Button(
@@ -451,6 +484,21 @@ fun WorkoutCompletionSummaryScreen(
             }
         }
     }
+
+    if (showBodyProfileDialog) {
+        BodyProfileCalorieDialog(
+            initialWeightLbs = summary.bodyweightUsedLbs,
+            initialHeightCm = summary.heightCmUsed,
+            initialAgeYears = summary.ageYearsUsed,
+            initialGender = summary.bodyGenderUsed,
+            weightUnit = weightUnit,
+            onDismiss = { showBodyProfileDialog = false },
+            onSave = { weightLbs, heightCm, ageYears, gender ->
+                onSaveBodyProfile(weightLbs, heightCm, ageYears, gender)
+                showBodyProfileDialog = false
+            }
+        )
+    }
 }
 
 @Composable
@@ -482,13 +530,20 @@ private fun SummaryMetricTile(
     value: String,
     subtitle: String,
     subtitleColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    borderColor: Color = SurfaceCardBorder,
+    actionBadgeText: String? = null,
+    onClick: (() -> Unit)? = null
 ) {
     Surface(
-        modifier = modifier.defaultMinSize(minHeight = 124.dp),
+        modifier = modifier
+            .defaultMinSize(minHeight = 124.dp)
+            .let { base ->
+                if (onClick != null) base.clickable(onClick = onClick) else base
+            },
         shape = RoundedCornerShape(16.dp),
         color = SurfaceCard,
-        border = BorderStroke(1.dp, SurfaceCardBorder)
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Column(
             modifier = Modifier
@@ -526,14 +581,36 @@ private fun SummaryMetricTile(
                 )
             }
             Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = subtitleColor,
-                fontSize = 11.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = subtitleColor,
+                    fontSize = 11.sp,
+                    fontWeight = if (actionBadgeText != null) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (actionBadgeText != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(AmberGold.copy(alpha = 0.16f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .testTag("summary_enter_body_profile_button")
+                    ) {
+                        Text(
+                            text = actionBadgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberGold,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
         }
     }
 }

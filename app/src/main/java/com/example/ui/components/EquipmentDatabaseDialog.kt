@@ -64,6 +64,7 @@ import com.example.data.analytics.BarEquipmentCatalog
 import com.example.data.analytics.EquipmentCategory
 import com.example.data.analytics.PlateCalculationResult
 import com.example.data.analytics.WeightUnit
+import com.example.ui.billing.ProFeatureBadge
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.ElectricTeal
 import com.example.ui.theme.LossRed
@@ -77,9 +78,11 @@ fun EquipmentDatabaseDialog(
     equipmentCatalog: List<BarEquipment>,
     weightUnit: WeightUnit,
     selectedEquipmentId: String? = null,
+    isPro: Boolean = true,
     onSelectEquipment: ((BarEquipment) -> Unit)? = null,
     onSaveEquipment: (BarEquipment) -> Unit,
     onDeleteOrResetEquipment: (String) -> Unit,
+    onOpenEquipmentPaywall: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var editingItem by remember { mutableStateOf<BarEquipment?>(null) }
@@ -111,8 +114,12 @@ fun EquipmentDatabaseDialog(
             Column(modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     onClick = {
-                        editingItem = null
-                        showAddEditor = true
+                        if (isPro) {
+                            editingItem = null
+                            showAddEditor = true
+                        } else {
+                            onOpenEquipmentPaywall()
+                        }
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -125,6 +132,10 @@ fun EquipmentDatabaseDialog(
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Add Custom Bar / Handle", fontWeight = FontWeight.Bold)
+                    if (!isPro) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        ProFeatureBadge()
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -460,9 +471,11 @@ fun ExerciseEquipmentPicker(
     selectedEquipmentId: String,
     customBarWeightLbs: Double?,
     weightUnit: WeightUnit,
+    isPro: Boolean = true,
     onSelectEquipment: (BarEquipment) -> Unit,
     onCustomBarWeightLbsChange: (Double) -> Unit,
-    onManageEquipmentClick: () -> Unit
+    onManageEquipmentClick: () -> Unit,
+    onOpenEquipmentPaywall: () -> Unit = {}
 ) {
     var showCustomInput by remember {
         mutableStateOf(selectedEquipmentId.isBlank() && customBarWeightLbs != null)
@@ -543,13 +556,25 @@ fun ExerciseEquipmentPicker(
 
             FilterChip(
                 selected = showCustomInput,
-                onClick = { showCustomInput = true },
+                onClick = {
+                    if (isPro) {
+                        showCustomInput = true
+                    } else {
+                        onOpenEquipmentPaywall()
+                    }
+                },
                 label = {
-                    Text(
-                        text = "Custom",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (showCustomInput) FontWeight.Bold else FontWeight.Normal
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Custom",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (showCustomInput) FontWeight.Bold else FontWeight.Normal
+                        )
+                        if (!isPro) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            ProFeatureBadge()
+                        }
+                    }
                 },
                 modifier = Modifier.testTag("exercise_eq_chip_custom"),
                 colors = FilterChipDefaults.filterChipColors(

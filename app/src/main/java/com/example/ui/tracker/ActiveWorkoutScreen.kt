@@ -89,6 +89,7 @@ import com.example.data.analytics.PlateCalculationResult
 import com.example.data.analytics.WeightUnit
 import com.example.data.analytics.WeightUnitHelper
 import com.example.data.analytics.WorkoutAnalyticsHelper
+import com.example.data.billing.ProFeature
 import com.example.data.model.ExerciseRecord
 import com.example.data.model.ExerciseSet
 import com.example.data.model.ExerciseTrackingType
@@ -138,19 +139,22 @@ fun ActiveWorkoutScreen(
     val isRestRunning by viewModel.isRestTimerRunning.collectAsState()
     val exerciseCatalogState by viewModel.exercises.collectAsState()
     val routinesState by viewModel.routines.collectAsState()
+    val workoutsState by viewModel.workouts.collectAsState()
     val lastSessionMap by viewModel.lastSessionByExerciseId.collectAsState()
     val historicalBestMap by viewModel.historicalBestByExerciseId.collectAsState()
     val weightUnit by viewModel.weightUnit.collectAsState()
     val equipmentCatalog by viewModel.equipmentCatalog.collectAsState()
+    val isPro by viewModel.isProUser.collectAsState()
 
     val editingWorkoutId by viewModel.editingWorkoutId.collectAsState()
     val editingWorkoutNotes by viewModel.editingWorkoutNotes.collectAsState()
     val isEditMode = editingWorkoutId != null
 
     val allRoutines = (routinesState as? UiState.Success)?.data ?: emptyList()
+    val allWorkouts = (workoutsState as? UiState.Success)?.data ?: emptyList()
     val effectiveSessionDate = activeDate ?: Date()
-    val dateSuggestion = remember(allRoutines, effectiveSessionDate) {
-        WorkoutScheduleHelper.suggestRoutineForDate(allRoutines, effectiveSessionDate)
+    val dateSuggestion = remember(allRoutines, allWorkouts, effectiveSessionDate) {
+        WorkoutScheduleHelper.suggestRoutineForDate(allRoutines, effectiveSessionDate, allWorkouts)
     }
 
     var showFinishDialog by remember { mutableStateOf(false) }
@@ -916,6 +920,7 @@ fun ActiveWorkoutScreen(
             equipmentCatalog = equipmentCatalog,
             initialEquipmentId = launchState.equipmentId,
             initialBarWeightLbs = launchState.barWeightLbs,
+            isPro = isPro,
             onApplyBarToWorkout = { selectedEq, customWeightDisplay, unit, saveAsDefault ->
                 viewModel.setActiveExerciseEquipment(
                     exerciseIndex = launchState.exerciseIndex,
@@ -926,6 +931,7 @@ fun ActiveWorkoutScreen(
                 )
             },
             onOpenEquipmentDatabase = { showEquipmentDatabaseDialog = true },
+            onOpenEquipmentPaywall = { viewModel.openPaywall(ProFeature.CUSTOM_EQUIPMENT) },
             onDismiss = { plateCalculatorLaunch = null }
         )
     }
@@ -935,6 +941,7 @@ fun ActiveWorkoutScreen(
             equipmentCatalog = equipmentCatalog,
             weightUnit = weightUnit,
             selectedEquipmentId = plateCalculatorLaunch?.equipmentId,
+            isPro = isPro,
             onSelectEquipment = if (plateCalculatorLaunch != null) {
                 { chosen ->
                     plateCalculatorLaunch = plateCalculatorLaunch?.copy(
@@ -946,6 +953,7 @@ fun ActiveWorkoutScreen(
             } else null,
             onSaveEquipment = { item -> viewModel.saveEquipmentItem(item) },
             onDeleteOrResetEquipment = { eqId -> viewModel.deleteOrResetEquipmentItem(eqId) },
+            onOpenEquipmentPaywall = { viewModel.openPaywall(ProFeature.CUSTOM_EQUIPMENT) },
             onDismiss = { showEquipmentDatabaseDialog = false }
         )
     }
@@ -1517,8 +1525,10 @@ fun PlateCalculatorDialog(
     equipmentCatalog: List<BarEquipment> = BarEquipmentCatalog.DEFAULT_EQUIPMENT,
     initialEquipmentId: String = BarEquipmentCatalog.ID_STANDARD_BAR,
     initialBarWeightLbs: Double? = null,
+    isPro: Boolean = true,
     onApplyBarToWorkout: ((BarEquipment?, Double?, WeightUnit, Boolean) -> Unit)? = null,
     onOpenEquipmentDatabase: () -> Unit = {},
+    onOpenEquipmentPaywall: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var selectedUnit by remember(weightUnit) { mutableStateOf(weightUnit) }
@@ -1684,6 +1694,7 @@ fun PlateCalculatorDialog(
                     selectedEquipmentId = selectedEquipmentId,
                     customBarWeightLbs = customBarWeightLbs,
                     weightUnit = selectedUnit,
+                    isPro = isPro,
                     onSelectEquipment = { eq ->
                         selectedEquipmentId = eq.id
                         customBarWeightLbs = eq.weightLbs
@@ -1692,7 +1703,8 @@ fun PlateCalculatorDialog(
                         selectedEquipmentId = ""
                         customBarWeightLbs = customLbs
                     },
-                    onManageEquipmentClick = onOpenEquipmentDatabase
+                    onManageEquipmentClick = onOpenEquipmentDatabase,
+                    onOpenEquipmentPaywall = onOpenEquipmentPaywall
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))

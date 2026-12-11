@@ -64,11 +64,18 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.analytics.WeightUnit
+import com.example.data.billing.PlayBillingManager
+import com.example.data.billing.ProBillingClient
+import com.example.data.billing.ProFeature
 import com.example.data.local.LocalSyncStatus
 import com.example.data.model.UserProfile
+import com.example.data.onboarding.FitnessGoal
+import com.example.data.onboarding.TrainingSplit
 import com.example.data.repository.OfflineFirstWorkoutRepository
 import com.example.data.repository.WorkoutDataRepository
 import com.example.ui.auth.AuthScreen
+import com.example.ui.billing.LifetimeProPaywallSheet
 import com.example.ui.charts.GainsChartScreen
 import com.example.ui.components.WorkoutSocialShareHostDialog
 import com.example.ui.dashboard.DashboardScreen
@@ -140,14 +147,16 @@ enum class NavDestination(val label: String, val icon: ImageVector) {
 class WorkoutViewModelFactory(
     private val repository: WorkoutDataRepository,
     private val userId: String,
-    private val appContext: android.content.Context
+    private val appContext: android.content.Context,
+    private val billingClient: ProBillingClient
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
         return WorkoutViewModel(
             repository = repository,
             currentUserId = userId,
-            appContext = appContext
+            appContext = appContext,
+            billingClient = billingClient
         ) as T
     }
 }
@@ -176,12 +185,16 @@ fun StrengthForgeApp(currentUserId: String) {
     val offlineRepository = remember(currentUserId) {
         OfflineFirstWorkoutRepository.create(context)
     }
+    val billingManager = remember(currentUserId) {
+        PlayBillingManager(context.applicationContext, currentUserId)
+    }
     val viewModel: WorkoutViewModel = viewModel(
         key = currentUserId,
         factory = WorkoutViewModelFactory(
             offlineRepository,
             currentUserId,
-            context.applicationContext
+            context.applicationContext,
+            billingManager
         )
     )
 
@@ -193,6 +206,10 @@ fun StrengthForgeApp(currentUserId: String) {
     val weightUnit by viewModel.weightUnit.collectAsState()
     val weeklyStreak by viewModel.computedWeeklyStreak.collectAsState()
     val syncStatus by viewModel.syncStatus.collectAsState()
+    val billingState by viewModel.billingState.collectAsState()
+    val isProUser by viewModel.isProUser.collectAsState()
+    val showPaywall by viewModel.showPaywall.collectAsState()
+    val activePaywallFeature by viewModel.activePaywallFeature.collectAsState()
 
     var onboardingAutoShown by rememberSaveable(currentUserId) { mutableStateOf(false) }
     var showOnboardingModal by remember { mutableStateOf(false) }
@@ -200,6 +217,7 @@ fun StrengthForgeApp(currentUserId: String) {
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.syncRestTimerOnResume()
+        viewModel.refreshBillingOnResume()
     }
 
     LaunchedEffect(profileState) {
@@ -227,8 +245,19 @@ fun StrengthForgeApp(currentUserId: String) {
             summary = activeSummary,
             weightUnit = weightUnit,
             weeklyStreak = weeklyStreak,
+            isPro = isProUser,
+            onSaveBodyProfile = { weightLbs, heightCm, ageYears, gender ->
+                viewModel.updateBodyProfile(
+                    bodyWeightLbs = weightLbs,
+                    heightCm = heightCm,
+                    ageYears = ageYears,
+                    bodyGender = gender
+                )
+            },
             onShareWorkout = { session ->
-                viewModel.prepareWorkoutSocialShare(session)
+                viewModel.requireProFeature(ProFeature.SOCIAL_SHARE_GRAPHICS) {
+                    viewModel.prepareWorkoutSocialShare(session)
+                }
             },
             onDoneToHistory = {
                 viewModel.clearCompletedWorkoutSummary()
@@ -357,6 +386,16 @@ fun StrengthForgeApp(currentUserId: String) {
     }
 
     WorkoutSocialShareHostDialog(viewModel = viewModel)
+
+    if (showPaywall) {
+        LifetimeProPaywallSheet(
+            billingState = billingState,
+            triggeredFeature = activePaywallFeature,
+            onUnlockLifetimeClick = { activity -> viewModel.launchLifetimePurchase(activity) },
+            onRestorePurchasesClick = { viewModel.restorePurchases() },
+            onDismiss = { viewModel.dismissPaywall() }
+        )
+    }
 
     if (showOnboardingModal) {
         val profile = (profileState as? UiState.Success)?.data ?: UserProfile()

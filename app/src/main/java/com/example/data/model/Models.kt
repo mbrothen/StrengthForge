@@ -12,6 +12,23 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
+enum class BodyGender(
+    val id: String,
+    val label: String,
+    val mifflinOffset: Double
+) {
+    MALE("MALE", "Male", 5.0),
+    FEMALE("FEMALE", "Female", -161.0),
+    OTHER("OTHER", "Other / Prefer not to say", -78.0);
+
+    companion object {
+        fun fromString(value: String?): BodyGender? {
+            if (value.isNullOrBlank()) return null
+            return entries.firstOrNull { it.id.equals(value.trim(), ignoreCase = true) }
+        }
+    }
+}
+
 @IgnoreExtraProperties
 data class UserProfile(
     @DocumentId val id: String = "",
@@ -40,6 +57,10 @@ data class UserProfile(
     val workoutRemindersEnabled: Boolean = false,
     val workoutReminderHour: Int = 18,
     val workoutReminderMinute: Int = 0,
+    val bodyWeightLbs: Double? = null,
+    val heightCm: Double? = null,
+    val ageYears: Int? = null,
+    val bodyGender: String = "",
     val mealPresets: List<Map<String, Any>> = emptyList(),
     val equipmentPresets: List<Map<String, Any>> = emptyList(),
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -61,6 +82,21 @@ data class UserProfile(
     fun resolvedTrainingSplit(): TrainingSplit = TrainingSplit.fromString(trainingSplit)
 
     fun resolvedFirstDayOfWeek(): Weekday = Weekday.fromIsoDay(firstDayOfWeek)
+
+    fun resolvedBodyGender(): BodyGender? = BodyGender.fromString(bodyGender)
+
+    fun resolvedBodyWeightLbs(latestLoggedWeightLbs: Double? = null): Double? {
+        return bodyWeightLbs?.takeIf { it > 0.0 } ?: latestLoggedWeightLbs?.takeIf { it > 0.0 }
+    }
+
+    fun missingCalorieProfileFields(latestLoggedWeightLbs: Double? = null): List<String> {
+        return buildList {
+            if (resolvedBodyWeightLbs(latestLoggedWeightLbs) == null) add("Weight")
+            if (heightCm == null || heightCm <= 0.0) add("Height")
+            if (ageYears == null || ageYears <= 0) add("Age")
+            if (resolvedBodyGender() == null) add("Gender")
+        }
+    }
 }
 
 @IgnoreExtraProperties

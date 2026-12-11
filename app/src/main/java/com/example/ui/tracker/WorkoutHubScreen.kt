@@ -74,6 +74,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.analytics.WeightUnit
 import com.example.data.analytics.WeightUnitHelper
+import com.example.data.billing.FreemiumEntitlementPolicy
+import com.example.data.billing.ProFeature
 import com.example.data.model.ExerciseRecord
 import com.example.data.model.WorkoutRoutine
 import com.example.data.model.WorkoutSession
@@ -109,6 +111,7 @@ fun WorkoutHubScreen(
     val weeklySchedule by viewModel.weeklySchedule.collectAsState()
     val weightUnit by viewModel.weightUnit.collectAsState()
     val defaultRestSeconds by viewModel.defaultRestSeconds.collectAsState()
+    val isPro by viewModel.isProUser.collectAsState()
 
     val routines = (routinesState as? UiState.Success)?.data ?: emptyList()
     val exercises = (exercisesState as? UiState.Success)?.data ?: emptyList()
@@ -255,13 +258,22 @@ fun WorkoutHubScreen(
 
                 TextButton(
                     onClick = {
-                        routineToEdit = null
-                        showRoutineDialog = true
+                        if (FreemiumEntitlementPolicy.canCreateCustomRoutine(isPro, routines)) {
+                            routineToEdit = null
+                            showRoutineDialog = true
+                        } else {
+                            viewModel.openPaywall(ProFeature.UNLIMITED_ROUTINES)
+                        }
                     }
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, tint = AmberGold, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("New Routine", color = AmberGold, fontWeight = FontWeight.Bold)
+                    val customCount = FreemiumEntitlementPolicy.countCustomRoutines(routines)
+                    Text(
+                        text = if (isPro) "New Routine" else "New ($customCount/${FreemiumEntitlementPolicy.FREE_MAX_CUSTOM_ROUTINES})",
+                        color = AmberGold,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -473,6 +485,7 @@ fun WorkoutHubScreen(
         AddNewWorkoutLauncherDialog(
             routines = routines,
             exercises = exercises,
+            workouts = workouts,
             initialDate = launcherInitialDate,
             defaultRestSeconds = defaultRestSeconds,
             weightUnit = weightUnit,
@@ -573,6 +586,7 @@ fun WorkoutHubScreen(
 fun AddNewWorkoutLauncherDialog(
     routines: List<WorkoutRoutine>,
     exercises: List<ExerciseRecord>,
+    workouts: List<WorkoutSession> = emptyList(),
     initialDate: Date? = null,
     defaultRestSeconds: Int = 90,
     weightUnit: WeightUnit = WeightUnit.LBS,
@@ -590,8 +604,8 @@ fun AddNewWorkoutLauncherDialog(
 
     val effectiveDate = if (usePastDate) selectedDate else Date()
     val effectiveDateKey = WorkoutScheduleHelper.normalizedDateKey(effectiveDate)
-    val suggestion = remember(routines, effectiveDateKey) {
-        WorkoutScheduleHelper.suggestRoutineForDate(routines, effectiveDate)
+    val suggestion = remember(routines, effectiveDateKey, workouts) {
+        WorkoutScheduleHelper.suggestRoutineForDate(routines, effectiveDate, workouts)
     }
 
     var mode by remember { mutableStateOf(if (routines.isNotEmpty()) 0 else 1) } // 0 = From Routine, 1 = Custom Exercises
@@ -603,10 +617,11 @@ fun AddNewWorkoutLauncherDialog(
     }
 
     // Whenever the workout recording date changes, auto-suggest the routine scheduled on that day
-    LaunchedEffect(effectiveDateKey, routines) {
+    // (or the next scheduled workout day once that day's workout is already complete).
+    LaunchedEffect(effectiveDateKey, routines, workouts) {
         suggestion.routine?.let { suggested ->
             selectedRoutine = suggested
-            if (suggestion.isScheduledForDate) {
+            if (suggestion.isScheduledForDate || suggestion.isCompletedForDate) {
                 mode = 0
             }
         }

@@ -133,6 +133,7 @@ object RestTimerNotificationHelper {
         workoutName: String = "Workout",
         showLockscreenControls: Boolean = true
     ): Long {
+        cancelRestFinishedNotification(context)
         val clamped = delaySeconds.coerceIn(1, 900)
         val nowElapsed = SystemClock.elapsedRealtime()
         val nowWall = System.currentTimeMillis()
@@ -312,6 +313,18 @@ object RestTimerNotificationHelper {
         }
     }
 
+    fun cancelRestFinishedNotification(context: Context) {
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(REQUEST_CODE_REST_TIMER)
+        }
+    }
+
+    fun cancelHoldFinishedNotification(context: Context) {
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(REQUEST_CODE_HOLD_TIMER)
+        }
+    }
+
     fun handleLockscreenAction(context: Context, action: String?) {
         when (action) {
             ACTION_EXTEND_REST_15S -> {
@@ -442,6 +455,7 @@ object RestTimerNotificationHelper {
         title: String = "Timed Hold Complete",
         body: String = "Hold target reached — set marked complete!"
     ) {
+        cancelHoldFinishedNotification(context)
         val clamped = delaySeconds.coerceAtLeast(1)
         val durationMs = clamped * 1000L
         scheduleAlarm(
@@ -469,11 +483,13 @@ object RestTimerNotificationHelper {
         }
         cancelAlarm(context, REQUEST_CODE_REST_TIMER)
         cancelActiveRestNotification(context)
+        cancelRestFinishedNotification(context)
         stopRestTimerService(context)
     }
 
     fun cancelHoldAlarm(context: Context) {
         cancelAlarm(context, REQUEST_CODE_HOLD_TIMER)
+        cancelHoldFinishedNotification(context)
     }
 
     private fun scheduleAlarm(

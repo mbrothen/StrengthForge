@@ -32,7 +32,10 @@ import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -73,9 +76,11 @@ import androidx.compose.ui.unit.sp
 import com.example.data.analytics.WeightUnit
 import com.example.data.analytics.WeightUnitHelper
 import com.example.data.analytics.WorkoutAnalyticsHelper
+import com.example.data.billing.ProFeature
 import com.example.data.model.ExerciseRecord
 import com.example.data.model.ExerciseTrackingType
 import com.example.data.model.ProgressDataPoint
+import com.example.ui.billing.ProFeatureBadge
 import com.example.ui.components.GoogleSheetsSyncCard
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.BackgroundDark
@@ -107,10 +112,17 @@ fun GainsChartScreen(viewModel: WorkoutViewModel) {
     val volumeMilestones by viewModel.volumeMilestones.collectAsState()
     val muscleGroupFocus by viewModel.muscleGroupFocus.collectAsState()
     val weightUnit by viewModel.weightUnit.collectAsState()
+    val isPro by viewModel.isProUser.collectAsState()
 
     var selectedMetricTab by remember { mutableIntStateOf(0) } // 0 = Max Weight, 1 = Estimated 1RM
-    var selectedRange by remember { mutableStateOf(ProgressionRange.ALL) }
+    var selectedRange by remember { mutableStateOf(if (isPro) ProgressionRange.ALL else ProgressionRange.LAST_10) }
     var selectedPointIndex by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(isPro) {
+        if (!isPro && selectedRange == ProgressionRange.ALL) {
+            selectedRange = ProgressionRange.LAST_10
+        }
+    }
 
     val exercises = (exercisesState as? UiState.Success)?.data ?: emptyList()
     val allLogs = (logsState as? UiState.Success)?.data ?: emptyList()
@@ -484,6 +496,7 @@ fun GainsChartScreen(viewModel: WorkoutViewModel) {
                     ) {
                         ProgressionRange.entries.forEach { range ->
                             val isRangeSelected = selectedRange == range
+                            val isRangeGated = !isPro && range == ProgressionRange.ALL
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
@@ -494,17 +507,27 @@ fun GainsChartScreen(viewModel: WorkoutViewModel) {
                                         RoundedCornerShape(8.dp)
                                     )
                                     .clickable {
-                                        selectedRange = range
-                                        selectedPointIndex = null
+                                        if (isRangeGated) {
+                                            viewModel.openPaywall(ProFeature.FULL_GAINS_CHART)
+                                        } else {
+                                            selectedRange = range
+                                            selectedPointIndex = null
+                                        }
                                     }
                                     .padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
-                                Text(
-                                    text = range.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isRangeSelected) AmberGold else TextSecondary,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = range.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isRangeSelected) AmberGold else TextSecondary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (isRangeGated) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        ProFeatureBadge()
+                                    }
+                                }
                             }
                         }
                     }
@@ -730,25 +753,57 @@ fun GainsChartScreen(viewModel: WorkoutViewModel) {
             border = androidx.compose.foundation.BorderStroke(1.dp, SurfaceCardBorder)
         ) {
             Column(modifier = Modifier.padding(18.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.PieChart,
-                        contentDescription = null,
-                        tint = CyanAccent,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "MUSCLE GROUP FOCUS & BALANCE",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextSecondary,
-                        fontWeight = FontWeight.Bold
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.PieChart,
+                            contentDescription = null,
+                            tint = CyanAccent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "MUSCLE GROUP FOCUS & BALANCE",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (!isPro) {
+                        ProFeatureBadge()
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                if (muscleGroupFocus.isEmpty()) {
+                if (!isPro) {
+                    Text(
+                        text = "See exact volume balance across Chest, Back, Legs, Shoulders, Arms, and Core to spot weak links and balance hypertrophy.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = { viewModel.openPaywall(ProFeature.FULL_GAINS_CHART) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("unlock_muscle_balance_pro_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AmberGold,
+                            contentColor = Color.Black
+                        )
+                    ) {
+                        Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Unlock Muscle Balance (Pro)", fontWeight = FontWeight.Bold)
+                    }
+                } else if (muscleGroupFocus.isEmpty()) {
                     Text(
                         text = "Log exercises to track volume distribution across Chest, Back, Legs, Shoulders, Arms, and Core.",
                         style = MaterialTheme.typography.bodySmall,

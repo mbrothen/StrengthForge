@@ -59,7 +59,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import com.example.data.billing.ProFeature
 import com.example.data.model.WorkoutSession
+import com.example.ui.billing.ProFeatureBadge
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.ElectricTeal
@@ -85,6 +87,7 @@ fun GarminExportCard(
     val exportState by viewModel.garminExportState.collectAsState()
     val exportedIds by viewModel.exportedGarminWorkoutIds.collectAsState()
     val lastExportAt by viewModel.lastGarminExportAt.collectAsState()
+    val isPro by viewModel.isProUser.collectAsState()
 
     val isExporting = exportState is GarminExportUiState.Exporting
     val unexportedCount = workouts.count { !exportedIds.contains(it.id) }
@@ -170,19 +173,27 @@ fun GarminExportCard(
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF0C2A3E))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = ".FIT",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CyanAccent,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp
-                    )
+                    if (!isPro) {
+                        ProFeatureBadge()
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF0C2A3E))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = ".FIT",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CyanAccent,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp
+                        )
+                    }
                 }
             }
 
@@ -202,8 +213,12 @@ fun GarminExportCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Button(
-                    onClick = { viewModel.exportAllWorkoutsToGarminZip(onlyNewWorkouts = false) },
-                    enabled = !isExporting && workouts.isNotEmpty(),
+                    onClick = {
+                        viewModel.requireProFeature(ProFeature.GARMIN_FIT_EXPORT) {
+                            viewModel.exportAllWorkoutsToGarminZip(onlyNewWorkouts = false)
+                        }
+                    },
+                    enabled = !isExporting && (workouts.isNotEmpty() || !isPro),
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 48.dp)
@@ -235,7 +250,11 @@ fun GarminExportCard(
 
                 if (unexportedCount in 1 until workouts.size) {
                     OutlinedButton(
-                        onClick = { viewModel.exportAllWorkoutsToGarminZip(onlyNewWorkouts = true) },
+                        onClick = {
+                            viewModel.requireProFeature(ProFeature.GARMIN_FIT_EXPORT) {
+                                viewModel.exportAllWorkoutsToGarminZip(onlyNewWorkouts = true)
+                            }
+                        },
                         enabled = !isExporting,
                         modifier = Modifier
                             .weight(1f)

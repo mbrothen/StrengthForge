@@ -1,9 +1,15 @@
 package com.example.viewmodel
 
+import android.app.Activity
 import android.content.Context
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.billing.BillingUiState
+import com.example.data.billing.FreemiumEntitlementPolicy
+import com.example.data.billing.NoOpProBillingClient
+import com.example.data.billing.ProBillingClient
+import com.example.data.billing.ProFeature
 import com.example.data.analytics.BarEquipment
 import com.example.data.analytics.BarEquipmentCatalog
 import com.example.data.analytics.BodyweightAnalyticsHelper
@@ -22,6 +28,7 @@ import com.example.data.export.WorkoutCsvExporter
 import com.example.data.garmin.GarminExportTracker
 import com.example.data.garmin.GarminFitExporter
 import com.example.data.local.LocalSyncStatus
+import com.example.data.model.BodyGender
 import com.example.data.model.BodyweightEntry
 import com.example.data.model.DailyNutrition
 import com.example.data.model.ExerciseRecord
@@ -146,14 +153,28 @@ class WorkoutViewModel(
     private val repository: WorkoutDataRepository,
     private val currentUserId: String,
     private val sheetsRepository: GoogleSheetsSyncRepository = GoogleSheetsSyncRepository(),
-    private val appContext: Context? = null
+    private val appContext: Context? = null,
+    private val billingClient: ProBillingClient = NoOpProBillingClient
 ) : ViewModel() {
 
     private val sdfDate = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     val todayDateString: String = sdfDate.format(Date())
 
-    // Initialize initial seed data if new user
+    val billingState: StateFlow<BillingUiState> = billingClient.billingState
+
+    val isProUser: StateFlow<Boolean> = billingClient.billingState
+        .map { it.isPro }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, billingClient.billingState.value.isPro)
+
+    private val _showPaywall = MutableStateFlow(false)
+    val showPaywall: StateFlow<Boolean> = _showPaywall.asStateFlow()
+
+    private val _activePaywallFeature = MutableStateFlow<ProFeature?>(null)
+    val activePaywallFeature: StateFlow<ProFeature?> = _activePaywallFeature.asStateFlow()
+
+    // Initialize initial seed data if new user & connect Play Billing
     init {
+        billingClient.initialize()
         viewModelScope.launch {
             repository.seedInitialDataIfNeeded(currentUserId)
         }
@@ -199,6 +220,15 @@ class WorkoutViewModel(
                     val profile = state.data
                     if (!_isWorkoutActive.value && !_isRestTimerRunning.value) {
                         _restTimerInitialDuration.value = profile.defaultRestSeconds.coerceIn(15, 300)
+                    }
+                    _lastCompletedWorkoutSummary.value?.let { currentSummary ->
+                        _lastCompletedWorkoutSummary.value = WorkoutCompletionSummaryHelper.recalculateCalories(
+                            summary = currentSummary,
+                            bodyweightLbs = profile.resolvedBodyWeightLbs(bodyweightSummary.value.latestWeightLbs),
+                            heightCm = profile.heightCm,
+                            ageYears = profile.ageYears,
+                            bodyGender = profile.resolvedBodyGender()
+                        )
                     }
                     runCatching {
                         val crashlytics = Firebase.crashlytics
@@ -327,7 +357,8 @@ class WorkoutViewModel(
 
     fun suggestRoutineForDate(date: Date = Date()): RoutineSuggestion {
         val routineList = (routines.value as? UiState.Success)?.data ?: emptyList()
-        return WorkoutScheduleHelper.suggestRoutineForDate(routineList, date)
+        val workoutList = (workouts.value as? UiState.Success)?.data ?: emptyList()
+        return WorkoutScheduleHelper.suggestRoutineForDate(routineList, date, workoutList)
     }
 
     val nextWorkoutReminderPlan: StateFlow<WorkoutReminderPlan?> = combine(
@@ -514,6 +545,39 @@ class WorkoutViewModel(
                 workoutReminderHour = workoutReminderHour,
                 workoutReminderMinute = workoutReminderMinute
             )
+        }
+    }
+
+    fun updateBodyProfile(
+        bodyWeightLbs: Double?,
+        heightCm: Double?,
+        ageYears: Int?,
+        bodyGender: BodyGender?,
+        onSaved: () -> Unit = {}
+    ) {
+        val cleanWeight = bodyWeightLbs?.takeIf { it > 0.0 }?.coerceIn(70.0, 500.0)
+        val cleanHeight = heightCm?.takeIf { it > 0.0 }?.coerceIn(120.0, 230.0)
+        val cleanAge = ageYears?.takeIf { it > 0 }?.coerceIn(13, 100)
+
+        _lastCompletedWorkoutSummary.value?.let { currentSummary ->
+            _lastCompletedWorkoutSummary.value = WorkoutCompletionSummaryHelper.recalculateCalories(
+                summary = currentSummary,
+                bodyweightLbs = cleanWeight ?: bodyweightSummary.value.latestWeightLbs,
+                heightCm = cleanHeight,
+                ageYears = cleanAge,
+                bodyGender = bodyGender
+            )
+        }
+
+        viewModelScope.launch {
+            repository.updateBodyProfile(
+                userId = currentUserId,
+                bodyWeightLbs = cleanWeight,
+                heightCm = cleanHeight,
+                ageYears = cleanAge,
+                bodyGender = bodyGender
+            )
+            onSaved()
         }
     }
 
@@ -1098,6 +1162,7 @@ class WorkoutViewModel(
         val workoutLabel = _activeWorkoutName.value.ifBlank { "Workout" }
         val completionBody = "Your ${clamped}s rest for $workoutLabel is done — time for your next set!"
         if (ctx != null) {
+            RestTimerNotificationHelper.cancelRestFinishedNotification(ctx)
             restEndElapsedMs = SystemClock.elapsedRealtime() + clamped * 1000L
             activeRestSessionId = if (restNotificationsEnabled.value) {
                 RestTimerNotificationHelper.scheduleRestAlarm(
@@ -1246,7 +1311,12 @@ class WorkoutViewModel(
         val priorLogsSnapshot = (logs.value as? UiState.Success)?.data ?: emptyList()
         val priorWorkoutsSnapshot = (workouts.value as? UiState.Success)?.data ?: emptyList()
         val catalogSnapshot = (exercises.value as? UiState.Success)?.data ?: emptyList()
-        val latestBodyweightLbs = bodyweightSummary.value.latestWeightLbs
+        val profileSnapshot = (userProfile.value as? UiState.Success)?.data
+        val latestBodyweightLbs = profileSnapshot?.resolvedBodyWeightLbs(bodyweightSummary.value.latestWeightLbs)
+            ?: bodyweightSummary.value.latestWeightLbs
+        val heightCmSnapshot = profileSnapshot?.heightCm
+        val ageYearsSnapshot = profileSnapshot?.ageYears
+        val bodyGenderSnapshot = profileSnapshot?.resolvedBodyGender()
 
         val entries = _activeExercises.value.map { ex ->
             val completedSets = ex.sets.filter { it.completed }
@@ -1336,6 +1406,9 @@ class WorkoutViewModel(
                 priorWorkouts = priorWorkoutsSnapshot,
                 exercisesCatalog = catalogSnapshot,
                 latestBodyweightLbs = latestBodyweightLbs,
+                heightCm = heightCmSnapshot,
+                ageYears = ageYearsSnapshot,
+                bodyGender = bodyGenderSnapshot,
                 isEditMode = existingId != null
             )
 
@@ -2240,5 +2313,63 @@ class WorkoutViewModel(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    // Freemium / Pro Paywall & Play Billing Actions
+    fun openPaywall(feature: ProFeature? = null) {
+        billingClient.clearMessages()
+        _activePaywallFeature.value = feature
+        _showPaywall.value = true
+    }
+
+    fun dismissPaywall() {
+        _showPaywall.value = false
+        _activePaywallFeature.value = null
+        billingClient.clearMessages()
+    }
+
+    fun launchLifetimePurchase(activity: Activity) {
+        billingClient.launchLifetimePurchase(activity)
+    }
+
+    fun restorePurchases() {
+        billingClient.restorePurchases()
+    }
+
+    fun refreshBillingOnResume() {
+        billingClient.refreshPurchases()
+    }
+
+    fun requireProFeature(feature: ProFeature, onGranted: () -> Unit) {
+        if (isProUser.value) {
+            onGranted()
+        } else {
+            openPaywall(feature)
+        }
+    }
+
+    fun canCreateNewRoutine(): Boolean {
+        val currentRoutines = (routines.value as? UiState.Success)?.data ?: emptyList()
+        return FreemiumEntitlementPolicy.canCreateCustomRoutine(isProUser.value, currentRoutines)
+    }
+
+    fun customRoutinesCount(): Int {
+        val currentRoutines = (routines.value as? UiState.Success)?.data ?: emptyList()
+        return FreemiumEntitlementPolicy.countCustomRoutines(currentRoutines)
+    }
+
+    fun canCreateNewExercise(): Boolean {
+        val currentExercises = (exercises.value as? UiState.Success)?.data ?: emptyList()
+        return FreemiumEntitlementPolicy.canCreateCustomExercise(isProUser.value, currentExercises)
+    }
+
+    fun customExercisesCount(): Int {
+        val currentExercises = (exercises.value as? UiState.Success)?.data ?: emptyList()
+        return FreemiumEntitlementPolicy.countCustomExercises(currentExercises)
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        billingClient.release()
     }
 }

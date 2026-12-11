@@ -213,6 +213,7 @@ interface LocalCacheDao {
         val profileMutatingOps = setOf(
             SyncOpType.COMPLETE_ONBOARDING.name,
             SyncOpType.UPDATE_USER_PREFERENCES.name,
+            SyncOpType.UPDATE_BODY_PROFILE.name,
             SyncOpType.UPDATE_MACRO_TARGETS.name,
             SyncOpType.SAVE_MEAL_PRESETS.name,
             SyncOpType.SAVE_EQUIPMENT_PRESETS.name,

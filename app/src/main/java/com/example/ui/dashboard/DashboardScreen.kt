@@ -110,11 +110,13 @@ import com.example.data.analytics.WeeklyStreakDetails
 import com.example.data.analytics.WeightUnit
 import com.example.data.analytics.WeightUnitHelper
 import com.example.data.analytics.WorkoutAnalyticsHelper
+import com.example.data.billing.ProFeature
 import com.example.data.model.ExerciseRecord
 import com.example.data.model.UserProfile
 import com.example.data.model.WorkoutExerciseLog
 import com.example.data.model.WorkoutSession
 import com.example.data.schedule.WorkoutScheduleHelper
+import com.example.ui.billing.ProFeatureBadge
 import com.example.ui.components.WeeklyWorkoutScheduleCard
 import com.example.ui.components.WorkoutBreakdownSection
 import com.example.ui.history.EditWorkoutMetadataDialog
@@ -158,6 +160,8 @@ fun DashboardScreen(
     val nextWorkoutReminderPlan by viewModel.nextWorkoutReminderPlan.collectAsState()
     val bodyweightSummary by viewModel.bodyweightSummary.collectAsState()
     val syncStatus by viewModel.syncStatus.collectAsState()
+    val isPro by viewModel.isProUser.collectAsState()
+    val billingState by viewModel.billingState.collectAsState()
 
     val profile = (profileState as? UiState.Success)?.data ?: UserProfile()
     val workouts = (workoutsState as? UiState.Success)?.data ?: emptyList()
@@ -165,11 +169,16 @@ fun DashboardScreen(
     val routines = (routinesState as? UiState.Success)?.data ?: emptyList()
     val allLogs = (logsState as? UiState.Success)?.data ?: emptyList()
 
-    val todaySuggestion = remember(routines) {
-        WorkoutScheduleHelper.suggestRoutineForDate(routines, Date())
+    val todaySuggestion = remember(routines, workouts) {
+        WorkoutScheduleHelper.suggestRoutineForDate(routines, Date(), workouts)
     }
 
     var selectedTimeframe by remember { mutableStateOf(DashboardTimeframe.THIS_WEEK) }
+    androidx.compose.runtime.LaunchedEffect(isPro) {
+        if (!isPro && selectedTimeframe == DashboardTimeframe.ALL_TIME) {
+            selectedTimeframe = DashboardTimeframe.LAST_30_DAYS
+        }
+    }
     var showAccountDialog by remember { mutableStateOf(false) }
     var showShareOptionsSheet by remember { mutableStateOf(false) }
     var showStreakDetailsDialog by remember { mutableStateOf(false) }
@@ -302,7 +311,11 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
-                        onClick = { showShareOptionsSheet = true },
+                        onClick = {
+                            viewModel.requireProFeature(ProFeature.SOCIAL_SHARE_GRAPHICS) {
+                                showShareOptionsSheet = true
+                            }
+                        },
                         modifier = Modifier
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag("dashboard_share_button"),
@@ -325,6 +338,10 @@ fun DashboardScreen(
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
                         )
+                        if (!isPro) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            ProFeatureBadge()
+                        }
                     }
 
                     Surface(
@@ -360,14 +377,27 @@ fun DashboardScreen(
         ) {
             DashboardTimeframe.entries.forEach { timeframe ->
                 val isSelected = selectedTimeframe == timeframe
+                val isAllTimeGated = !isPro && timeframe == DashboardTimeframe.ALL_TIME
                 FilterChip(
                     selected = isSelected,
-                    onClick = { selectedTimeframe = timeframe },
+                    onClick = {
+                        if (isAllTimeGated) {
+                            viewModel.openPaywall(ProFeature.ALL_TIME_ANALYTICS)
+                        } else {
+                            selectedTimeframe = timeframe
+                        }
+                    },
                     label = {
-                        Text(
-                            text = timeframe.label,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = timeframe.label,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                            )
+                            if (isAllTimeGated) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                ProFeatureBadge()
+                            }
+                        }
                     },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = AmberGold,
@@ -486,7 +516,11 @@ fun DashboardScreen(
                 workouts.firstOrNull()?.let { latestWorkout ->
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedButton(
-                        onClick = { viewModel.prepareWorkoutSocialShare(latestWorkout) },
+                        onClick = {
+                            viewModel.requireProFeature(ProFeature.SOCIAL_SHARE_GRAPHICS) {
+                                viewModel.prepareWorkoutSocialShare(latestWorkout)
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
@@ -498,6 +532,10 @@ fun DashboardScreen(
                         Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Share Latest Workout Graphic", fontWeight = FontWeight.Bold)
+                        if (!isPro) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            ProFeatureBadge()
+                        }
                     }
                 }
             }
@@ -537,7 +575,11 @@ fun DashboardScreen(
                 icon = Icons.AutoMirrored.Filled.TrendingUp,
                 iconColor = AmberGold,
                 onShareClick = if (primaryPR != null) {
-                    { viewModel.preparePrsSocialShare() }
+                    {
+                        viewModel.requireProFeature(ProFeature.SOCIAL_SHARE_GRAPHICS) {
+                            viewModel.preparePrsSocialShare()
+                        }
+                    }
                 } else null,
                 shareTestTag = "dashboard_share_pr_card_button",
                 modifier = Modifier
@@ -631,12 +673,17 @@ fun DashboardScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (todaySuggestion.isScheduledForDate) {
+                    val headerLabel = when {
+                        todaySuggestion.isScheduledForDate ->
                             "TODAY'S SCHEDULED ROUTINE · ${todaySuggestion.weekday.fullName.uppercase()}"
-                        } else {
-                            "NEXT SCHEDULED ROUTINE"
-                        },
+                        todaySuggestion.isCompletedForDate && todaySuggestion.nextScheduledWeekday != null ->
+                            "TODAY COMPLETE · NEXT: ${todaySuggestion.nextScheduledWeekday.fullName.uppercase()}"
+                        todaySuggestion.nextScheduledWeekday != null ->
+                            "NEXT SCHEDULED ROUTINE · ${todaySuggestion.nextScheduledWeekday.fullName.uppercase()}"
+                        else -> "NEXT SCHEDULED ROUTINE"
+                    }
+                    Text(
+                        text = headerLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = if (todaySuggestion.isScheduledForDate) ElectricTeal else AmberGold,
                         fontWeight = FontWeight.Bold
@@ -904,7 +951,11 @@ fun DashboardScreen(
                         weightUnit = weightUnit,
                         isLatest = index == 0,
                         onEdit = { workoutToEdit = workout },
-                        onShare = { viewModel.prepareWorkoutSocialShare(workout) },
+                        onShare = {
+                            viewModel.requireProFeature(ProFeature.SOCIAL_SHARE_GRAPHICS) {
+                                viewModel.prepareWorkoutSocialShare(workout)
+                            }
+                        },
                         onDelete = { workoutToDelete = workout },
                         onRepeat = {
                             viewModel.startWorkout(workout.name)
@@ -1045,6 +1096,7 @@ fun DashboardScreen(
             AddNewWorkoutLauncherDialog(
                 routines = routines,
                 exercises = exercises,
+                workouts = workouts,
                 initialDate = launcherInitialDate,
                 defaultRestSeconds = defaultRestSeconds,
                 weightUnit = weightUnit,
@@ -1140,6 +1192,12 @@ fun DashboardScreen(
                 workoutReminderMinute = workoutReminderMinute,
                 nextReminderPlan = nextWorkoutReminderPlan,
                 syncStatus = syncStatus,
+                latestLoggedWeightLbs = bodyweightSummary.latestWeightLbs,
+                billingState = billingState,
+                customRoutinesCount = viewModel.customRoutinesCount(),
+                customExercisesCount = viewModel.customExercisesCount(),
+                onOpenPaywall = { viewModel.openPaywall() },
+                onRestorePurchases = { viewModel.restorePurchases() },
                 onSyncNow = { viewModel.syncPendingChangesNow() },
                 onWeightUnitChange = { unit -> viewModel.setWeightUnit(unit) },
                 onDefaultRestChange = { secs -> viewModel.updateSettingsPreferences(defaultRestSeconds = secs) },
@@ -1152,6 +1210,14 @@ fun DashboardScreen(
                     viewModel.updateSettingsPreferences(
                         workoutReminderHour = hour,
                         workoutReminderMinute = minute
+                    )
+                },
+                onSaveBodyProfile = { weightLbs, heightCm, ageYears, gender ->
+                    viewModel.updateBodyProfile(
+                        bodyWeightLbs = weightLbs,
+                        heightCm = heightCm,
+                        ageYears = ageYears,
+                        bodyGender = gender
                     )
                 },
                 onOpenGoalOnboarding = onOpenGoalOnboarding,

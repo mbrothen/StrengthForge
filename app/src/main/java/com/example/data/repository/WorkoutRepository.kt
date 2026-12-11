@@ -7,6 +7,7 @@ import com.example.data.analytics.BarEquipmentCatalog
 import com.example.data.analytics.WeightUnit
 import com.example.data.analytics.WorkoutAnalyticsHelper
 import com.example.data.local.LocalSyncStatus
+import com.example.data.model.BodyGender
 import com.example.data.model.BodyweightEntry
 import com.example.data.model.DailyNutrition
 import com.example.data.model.ExerciseRecord
@@ -125,6 +126,13 @@ interface WorkoutDataRepository {
         workoutReminderHour: Int? = null,
         workoutReminderMinute: Int? = null
     )
+    suspend fun updateBodyProfile(
+        userId: String,
+        bodyWeightLbs: Double?,
+        heightCm: Double?,
+        ageYears: Int?,
+        bodyGender: BodyGender?
+    ) {}
     suspend fun completeOnboarding(
         userId: String,
         goal: FitnessGoal,
@@ -1210,6 +1218,28 @@ class WorkoutRepository(private val db: FirebaseFirestore) : RemoteWorkoutSyncTa
         workoutReminderMinute?.let { updates["workoutReminderMinute"] = it.coerceIn(0, 59) }
         if (updates.size <= 1) return
 
+        try {
+            docRef.set(updates, com.google.firebase.firestore.SetOptions.merge()).await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+        }
+    }
+
+    override suspend fun updateBodyProfile(
+        userId: String,
+        bodyWeightLbs: Double?,
+        heightCm: Double?,
+        ageYears: Int?,
+        bodyGender: BodyGender?
+    ) {
+        val docRef = db.collection("users").document(userId)
+        val updates = mutableMapOf<String, Any>(
+            "updatedAt" to FieldValue.serverTimestamp(),
+            "bodyWeightLbs" to (bodyWeightLbs?.takeIf { it > 0.0 }?.coerceIn(70.0, 500.0) ?: FieldValue.delete()),
+            "heightCm" to (heightCm?.takeIf { it > 0.0 }?.coerceIn(120.0, 230.0) ?: FieldValue.delete()),
+            "ageYears" to (ageYears?.takeIf { it > 0 }?.coerceIn(13, 100) ?: FieldValue.delete()),
+            "bodyGender" to (bodyGender?.id ?: "")
+        )
         try {
             docRef.set(updates, com.google.firebase.firestore.SetOptions.merge()).await()
         } catch (e: Exception) {

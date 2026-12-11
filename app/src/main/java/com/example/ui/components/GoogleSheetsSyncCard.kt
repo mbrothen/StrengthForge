@@ -60,9 +60,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.billing.ProFeature
 import com.example.data.model.UserProfile
 import com.example.data.sheets.GoogleSheetsAuthManager
 import com.example.data.sheets.SheetAuthResult
+import com.example.ui.billing.ProFeatureBadge
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.ElectricTeal
 import com.example.ui.theme.GainGreen
@@ -85,6 +87,7 @@ fun GoogleSheetsSyncCard(
     val scope = rememberCoroutineScope()
     val profileState by viewModel.userProfile.collectAsState()
     val syncState by viewModel.sheetSyncState.collectAsState()
+    val isPro by viewModel.isProUser.collectAsState()
 
     val profile = (profileState as? UiState.Success)?.data ?: UserProfile()
     val isLinked = profile.googleSheetId.isNotBlank()
@@ -108,6 +111,10 @@ fun GoogleSheetsSyncCard(
     }
 
     fun triggerSync(forceNew: Boolean) {
+        if (!isPro) {
+            viewModel.openPaywall(ProFeature.GOOGLE_SHEETS_SYNC)
+            return
+        }
         pendingForceNew = forceNew
         scope.launch {
             when (val auth = GoogleSheetsAuthManager.authorizeSheetsAccess(context)) {
@@ -188,19 +195,27 @@ fun GoogleSheetsSyncCard(
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isLinked) Color(0xFF064E3B) else Color(0xFF1E293B))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = if (isLinked) "LINKED" else "NOT LINKED",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isLinked) GainGreen else TextSecondary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp
-                    )
+                    if (!isPro) {
+                        ProFeatureBadge()
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isLinked) Color(0xFF064E3B) else Color(0xFF1E293B))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = if (isLinked) "LINKED" else "NOT LINKED",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isLinked) GainGreen else TextSecondary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp
+                        )
+                    }
                 }
             }
 
@@ -323,7 +338,11 @@ fun GoogleSheetsSyncCard(
                     )
                     Switch(
                         checked = profile.autoSyncSheets,
-                        onCheckedChange = { viewModel.setAutoSyncSheets(it) },
+                        onCheckedChange = { enabled ->
+                            viewModel.requireProFeature(ProFeature.GOOGLE_SHEETS_SYNC) {
+                                viewModel.setAutoSyncSheets(enabled)
+                            }
+                        },
                         modifier = Modifier.testTag("sheets_autosync_switch"),
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.Black,

@@ -52,8 +52,50 @@ class WorkoutScheduleHelperTest {
         val sunday = dateFor(2026, Calendar.NOVEMBER, 15)
         val sunSuggestion = WorkoutScheduleHelper.suggestRoutineForDate(routines, sunday)
         assertFalse(sunSuggestion.isScheduledForDate)
+        assertFalse(sunSuggestion.isCompletedForDate)
         assertEquals(Weekday.SUNDAY, sunSuggestion.weekday)
+        assertEquals(Weekday.MONDAY, sunSuggestion.nextScheduledWeekday)
         assertEquals("push", sunSuggestion.routine?.id)
+    }
+
+    @Test
+    fun `suggestRoutineForDate advances to next scheduled workout day once today is completed`() {
+        val push = WorkoutRoutine(id = "push", name = "Push Day A", targetMuscle = "Push", scheduledDays = listOf(1, 4))
+        val pull = WorkoutRoutine(id = "pull", name = "Pull Day B", targetMuscle = "Pull", scheduledDays = listOf(3))
+        val legs = WorkoutRoutine(id = "legs", name = "Leg Day C", targetMuscle = "Legs", scheduledDays = listOf(5))
+        val routines = listOf(push, pull, legs)
+
+        // 2026-11-11 is Wednesday (Pull Day B scheduled)
+        val wednesday = dateFor(2026, Calendar.NOVEMBER, 11)
+        val completedWednesdayWorkout = WorkoutSession(
+            id = "w_wed",
+            name = "Pull Day B",
+            dateString = WorkoutScheduleHelper.normalizedDateKey(wednesday),
+            createdAt = Timestamp(wednesday)
+        )
+
+        // After Wednesday's workout is logged, suggestion advances to Thursday (Push Day A)
+        val afterCompletion = WorkoutScheduleHelper.suggestRoutineForDate(
+            routines = routines,
+            date = wednesday,
+            workouts = listOf(completedWednesdayWorkout)
+        )
+        assertFalse(afterCompletion.isScheduledForDate)
+        assertTrue(afterCompletion.isCompletedForDate)
+        assertEquals(Weekday.THURSDAY, afterCompletion.nextScheduledWeekday)
+        assertEquals("push", afterCompletion.routine?.id)
+
+        // Single-day weekly routine wraps around cleanly to next week once completed
+        val weeklyOnly = listOf(pull)
+        val nextWeekSuggestion = WorkoutScheduleHelper.suggestRoutineForDate(
+            routines = weeklyOnly,
+            date = wednesday,
+            workouts = listOf(completedWednesdayWorkout)
+        )
+        assertFalse(nextWeekSuggestion.isScheduledForDate)
+        assertTrue(nextWeekSuggestion.isCompletedForDate)
+        assertEquals(Weekday.WEDNESDAY, nextWeekSuggestion.nextScheduledWeekday)
+        assertEquals("pull", nextWeekSuggestion.routine?.id)
     }
 
     @Test

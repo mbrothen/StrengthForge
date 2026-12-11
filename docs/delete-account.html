@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Account &amp; Data Deletion — StrengthForge</title>
-  <meta name="description" content="How to permanently delete your StrengthForge account and all associated workout and nutrition data." />
+  <title>Account &amp; Data Deletion — StrengthForge | Big Head Labs LLC</title>
+  <meta name="description" content="How to permanently delete your StrengthForge account and all associated workout and nutrition data with Big Head Labs LLC." />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -18,7 +18,7 @@
         <a href="index.html">Home</a>
         <a href="privacy-policy.html">Privacy Policy</a>
         <a href="delete-account.html" class="active">Account Deletion</a>
-        <a href="mailto:mbrothen@gmail.com?subject=StrengthForge%20Account%20Deletion">Support</a>
+        <a href="mailto:bigheadlabsllc@gmail.com?subject=StrengthForge%20Account%20Deletion">Support</a>
       </nav>
     </div>
   </header>
@@ -28,23 +28,24 @@
       <span class="pill">Google Play Data Safety &amp; Account Deletion</span>
       <h1>Delete Your StrengthForge Account &amp; Data</h1>
       <p>
-        You can permanently delete your <strong>StrengthForge</strong> account and all cloud-stored
-        fitness and nutrition data at any time—either directly inside the Android app or by submitting
-        a web deletion request below if you no longer have the app installed.
+        You can permanently delete your <strong>StrengthForge</strong> account (published by
+        <strong>Big Head Labs LLC</strong>) and all cloud-stored fitness, body profile, and nutrition data
+        at any time&mdash;either directly inside the Android app or by submitting a web deletion request below
+        if you no longer have the app installed.
       </p>
 
       <h2>Option 1: Delete Immediately Inside the App (Recommended)</h2>
       <ol>
         <li>Open the <strong>StrengthForge</strong> app on your Android device and sign in.</li>
         <li>On the <strong>Dashboard</strong> tab, tap the <strong>Account / Settings</strong> icon in the top header.</li>
-        <li>Tap <strong>Delete Account &amp; All Data</strong> and confirm your Google re-authentication prompt.</li>
+        <li>Tap <strong>Delete Account</strong> and confirm your Google re-authentication prompt.</li>
         <li>Your Cloud Firestore records and Firebase Authentication account are deleted immediately.</li>
       </ol>
 
       <h2>Option 2: Request Deletion Online (If App Is Uninstalled)</h2>
       <p>
         If you have already uninstalled StrengthForge or cannot access the app, submit the request
-        form below or email <a href="mailto:mbrothen@gmail.com">mbrothen@gmail.com</a> from the Google
+        form below or email <a href="mailto:bigheadlabsllc@gmail.com">bigheadlabsllc@gmail.com</a> from the Google
         Account email address associated with your StrengthForge profile.
       </p>
 
@@ -77,25 +78,27 @@
       <ul>
         <li>
           <strong>Deleted Immediately (In-App) or Within 7 Days (Email Request):</strong>
-          Your Firebase Authentication account (UID, email, display name), user profile preferences,
-          all workout sessions, exercise logs, custom exercises, grouped routines, meal presets,
-          and daily nutrition history stored in Cloud Firestore.
+          Your Firebase Authentication account (UID, email, display name), user profile preferences
+          (including optional Body Profile details), all workout sessions, exercise logs, custom exercises,
+          grouped routines, meal presets, and daily nutrition history stored in Cloud Firestore.
         </li>
         <li>
           <strong>Data Not Stored on Our Servers:</strong>
           Local CSV or Garmin <code>.FIT</code> files you exported to your phone's storage, and any
           Google Sheets spreadsheets created in your own Google Drive, stay under your direct control
-          and can be deleted by you in your device storage or Google Drive.
+          and can be deleted by you in your device storage or Google Drive. If you purchased StrengthForge
+          Pro (Lifetime), your purchase receipt remains managed by your Google Play Store account so
+          you can restore purchases if needed.
         </li>
         <li>
           <strong>No Residual Retention:</strong>
-          Once your account deletion request is processed, no workout, nutrition, or personal profile
-          records are retained.
+          Once your account deletion request is processed by Big Head Labs LLC, no workout, nutrition,
+          or personal profile records are retained.
         </li>
       </ul>
 
       <p class="muted">
-        Developer Contact: <a href="mailto:mbrothen@gmail.com">mbrothen@gmail.com</a> ·
+        Developer Contact (Big Head Labs LLC): <a href="mailto:bigheadlabsllc@gmail.com">bigheadlabsllc@gmail.com</a> &middot;
         <a href="privacy-policy.html">Read our full Privacy Policy</a>
       </p>
     </section>
@@ -103,12 +106,12 @@
 
   <footer>
     <div class="container footer-row">
-      <span>&copy; 2026 StrengthForge</span>
+      <span>&copy; 2026 Big Head Labs LLC &middot; StrengthForge</span>
       <div class="footer-links">
         <a href="index.html">Home</a>
         <a href="privacy-policy.html">Privacy Policy</a>
         <a href="delete-account.html">Account Deletion</a>
-        <a href="mailto:mbrothen@gmail.com">mbrothen@gmail.com</a>
+        <a href="mailto:bigheadlabsllc@gmail.com">bigheadlabsllc@gmail.com</a>
       </div>
     </div>
   </footer>
@@ -122,12 +125,12 @@
 
       var subject = encodeURIComponent('StrengthForge Account Deletion Request');
       var bodyText =
-        'Hello StrengthForge Support,\n\n' +
+        'Hello Big Head Labs LLC Support,\n\n' +
         'Please permanently delete my StrengthForge account and all associated cloud data.\n' +
         'Account Email: ' + emailInput + '\n' +
         (notesInput ? 'Notes: ' + notesInput + '\n' : '') +
         '\nThank you.';
-      var mailtoUrl = 'mailto:mbrothen@gmail.com?subject=' + subject + '&body=' + encodeURIComponent(bodyText);
+      var mailtoUrl = 'mailto:bigheadlabsllc@gmail.com?subject=' + subject + '&body=' + encodeURIComponent(bodyText);
 
       var feedback = document.getElementById('form-feedback');
       feedback.style.display = 'block';
@@ -136,7 +139,7 @@
         emailInput.replace(/</g, '&lt;').replace(/>/g, '&gt;') +
         '</strong>. If it does not open automatically, please email <a href="' +
         mailtoUrl +
-        '">mbrothen@gmail.com</a> directly.';
+        '">bigheadlabsllc@gmail.com</a> directly.';
 
       window.location.href = mailtoUrl;
     }

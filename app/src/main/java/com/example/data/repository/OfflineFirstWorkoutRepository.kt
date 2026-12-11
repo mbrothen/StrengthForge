@@ -22,6 +22,7 @@ import com.example.data.local.StrengthForgeDatabase
 import com.example.data.local.SyncOpType
 import com.example.data.local.toDomain
 import com.example.data.local.toEntity
+import com.example.data.model.BodyGender
 import com.example.data.model.BodyweightEntry
 import com.example.data.model.DailyNutrition
 import com.example.data.model.ExerciseRecord
@@ -1068,6 +1069,49 @@ class OfflineFirstWorkoutRepository(
         triggerAsyncSyncIfOnline(userId)
     }
 
+    override suspend fun updateBodyProfile(
+        userId: String,
+        bodyWeightLbs: Double?,
+        heightCm: Double?,
+        ageYears: Int?,
+        bodyGender: BodyGender?
+    ) {
+        registerUser(userId)
+        val cleanWeight = bodyWeightLbs?.takeIf { it > 0.0 }?.coerceIn(70.0, 500.0)
+        val cleanHeight = heightCm?.takeIf { it > 0.0 }?.coerceIn(120.0, 230.0)
+        val cleanAge = ageYears?.takeIf { it > 0 }?.coerceIn(13, 100)
+        val cleanGenderId = bodyGender?.id ?: ""
+
+        val payload = JSONObject().apply {
+            if (cleanWeight != null) put("bodyWeightLbs", cleanWeight)
+            if (cleanHeight != null) put("heightCm", cleanHeight)
+            if (cleanAge != null) put("ageYears", cleanAge)
+            put("bodyGender", cleanGenderId)
+        }.toString()
+
+        db.withTransaction {
+            val profile = dao.getUserProfileSync(userId) ?: UserProfile(id = userId, userId = userId).toEntity(userId)
+            dao.upsertUserProfile(
+                profile.copy(
+                    bodyWeightLbs = cleanWeight,
+                    heightCm = cleanHeight,
+                    ageYears = cleanAge,
+                    bodyGender = cleanGenderId,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+            dao.enqueueSyncOp(
+                PendingSyncOpEntity(
+                    userId = userId,
+                    opType = SyncOpType.UPDATE_BODY_PROFILE.name,
+                    entityId = userId,
+                    payloadJson = payload
+                )
+            )
+        }
+        triggerAsyncSyncIfOnline(userId)
+    }
+
     override suspend fun completeOnboarding(
         userId: String,
         goal: FitnessGoal,
@@ -1421,6 +1465,15 @@ class OfflineFirstWorkoutRepository(
                     workoutRemindersEnabled = if (json.has("workoutRemindersEnabled")) json.optBoolean("workoutRemindersEnabled") else null,
                     workoutReminderHour = if (json.has("workoutReminderHour")) json.optInt("workoutReminderHour") else null,
                     workoutReminderMinute = if (json.has("workoutReminderMinute")) json.optInt("workoutReminderMinute") else null
+                )
+            }
+            SyncOpType.UPDATE_BODY_PROFILE -> {
+                remote.updateBodyProfile(
+                    userId = op.userId,
+                    bodyWeightLbs = if (json.has("bodyWeightLbs")) json.optDouble("bodyWeightLbs") else null,
+                    heightCm = if (json.has("heightCm")) json.optDouble("heightCm") else null,
+                    ageYears = if (json.has("ageYears")) json.optInt("ageYears") else null,
+                    bodyGender = BodyGender.fromString(json.optString("bodyGender"))
                 )
             }
             SyncOpType.COMPLETE_ONBOARDING -> {
